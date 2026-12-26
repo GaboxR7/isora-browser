@@ -30,7 +30,7 @@ Same video, same computer, new profiles and a 1520x1050 window, automatic qualit
 
 "In use" is what the Task Manager shows, added up for all the processes of each browser: one run with both at once, on one computer, with one video (December 2026). In the first seconds of a video both use more: Isora goes up to about 600 MB for some 10 seconds, and Edge reached 754 MB.
 
-Most of the difference comes from a limit that Isora puts on each process of Chromium some seconds after a page starts: when it needs more, Windows takes back what it touched longest ago, and gives it to other programs if they need it. The limit is three times higher while you use the page, so that it scrolls without stops (YouTube took about 250 MB then), and it goes up by itself when it is too low. It costs some processor: about 1.3 % of the whole computer with this video, against 0.8 % without the limit. What each browser has asked for in all, the last column, is much closer. Your numbers may differ.
+Most of the difference comes from a limit that Isora puts on each process of Chromium some seconds after a page starts: when it needs more, Windows takes back what it touched longest ago, and gives it to other programs if they need it. The limit is higher while you use the page, so that it scrolls with fewer stops (YouTube took about 230 MB then), and it goes up by itself when it is too low. It costs some processor: about 1.3 % of the whole computer with this video, against 0.8 % without the limit. What each browser has asked for in all, the last column, is much closer. Your numbers may differ.
 
 ## Security
 

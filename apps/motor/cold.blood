@@ -65,6 +65,8 @@ const ENOUGH: i64 = 18000
 /// While the page is used the tops are this many times higher, and so long after:
 /// with less, it stops for up to a third of a second when it is scrolled. A page that
 /// is only watched stays under its base.
+/// Only the programs that show pages need it all; with half of it for the others it
+/// scrolls the same.
 const ROOMY: i64 = 3
 const ROOMY_FOR: u64 = 4000
 /// How often it is looked at whether the page is used, in milliseconds.
@@ -163,7 +165,7 @@ priv fn cool(mut m: Mind, web: u64, now: u64, touched: bool, mut tops: Tops) -> 
             top.most = base * 2
         } else if known && top.most != 0 {
             if roomy {
-                top.most = std.num.max(top.most, base * ROOMY)
+                top.most = std.num.max(top.most, roomy_of(base))
                 top.tired = 0
                 top.calm = 0
             } else if was_roomy {
@@ -193,6 +195,11 @@ priv fn cool(mut m: Mind, web: u64, now: u64, touched: bool, mut tops: Tops) -> 
     told
 }
 
+/// The top of a program with this base while the page is used.
+priv fn roomy_of(base: i64) -> i64 {
+    if base >= base_of(1) { base * ROOMY } else { base * ROOMY / 2 }
+}
+
 /// Whether Windows will not let `program` hold more than `most`.
 priv fn hold(program: u64, most: i64) -> bool needs { Memory } {
     Memory.keep(program, MB.to_u64(), most.to_u64(), KEPT_TO) != 0
@@ -218,6 +225,7 @@ priv fn move_top(mut top: Top, fetched: i64) {
         top.calm = 0
     }
 }
+
 /// The pieces of memory that `program` has fetched since it began.
 priv fn fetched_by(program: u64) -> i64 needs { Memory } {
     // PROCESS_MEMORY_COUNTERS_EX2: its size and this number, 32 bits each, and
@@ -264,4 +272,9 @@ test "a top goes up when it is too low and comes down slowly" {
     top.most = 150 * MB
     for _ in 0..100 { move_top(mut top, 15000) }
     assert top.most == 150 * MB
+}
+test "only the programs that show pages get all the room" {
+    assert roomy_of(base_of(1)) == 270 * MB
+    assert roomy_of(base_of(0)) == 60 * MB
+    assert roomy_of(base_of(4)) == 45 * MB
 }
