@@ -1,0 +1,357 @@
+namespace dom
+
+/// Index of a node in `Document.nodes`. Node 0 is the document itself. The
+/// document is never a child or a sibling, so 0 also means "no node" in links.
+///
+/// Invariants:
+/// - `parent`, `first_child`, `last_child`, `prev`, `next` always agree.
+/// - The tree has no cycles: `append_child` and `insert_before` refuse them.
+/// - Ids are never reused. A detached node stays in the arena until the
+///   document is dropped.
+pub const NONE: u64 = 0
+
+@derive(Copy, Eq)
+pub enum NodeKind {
+    Document
+    Element
+    Text
+    Comment
+    Fragment
+}
+
+pub struct Attr {
+    pub name: u64
+    pub value: str
+}
+
+pub struct Node {
+    pub kind: NodeKind
+    /// Interned tag name for elements, otherwise 0.
+    pub name: u64
+    /// Character data for text and comment nodes.
+    pub data: str
+    pub attrs: Vec<Attr>
+    pub parent: u64
+    pub first_child: u64
+    pub last_child: u64
+    pub prev: u64
+    pub next: u64
+}
+
+pub struct Document {
+    pub nodes: Vec<Node>
+    pub names: Vec<str>
+    priv ids: Map<str, u64>
+}
+
+/// A refused mutation: wrong node kind, a cycle, or a foreign reference node.
+@derive(Copy)
+pub struct HierarchyError {
+    pub node: u64
+}
+
+priv fn blank(kind: NodeKind, name: u64, move data: str) -> Node {
+    Node {
+        kind: kind,
+        name: name,
+        data: data,
+        attrs: [],
+        parent: NONE,
+        first_child: NONE,
+        last_child: NONE,
+        prev: NONE,
+        next: NONE,
+    }
+}
+
+pub fn Document.new() -> Document {
+    let doc = Document { nodes: [], names: [], ids: Map.new() }
+    let empty = doc.intern("")
+    assert empty == 0
+    doc.nodes.push(blank(.Document, 0, ""))
+    doc
+}
+
+/// Returns the id of `name`, adding it on first use.
+pub fn Document.intern(mut doc: Document, name: str) -> u64 {
+    if doc.ids.lookup(name) is .Some(id) {
+        return id
+    }
+    let id = doc.names.len()
+    doc.names.push(name.clone())
+    doc.ids.insert(name.clone(), id)
+    id
+}
+
+pub fn Document.name_of(doc: Document, node: u64) -> str {
+    doc.names[doc.nodes[node].name].clone()
+}
+
+pub fn Document.create_element(mut doc: Document, tag: str) -> u64 {
+    let name = doc.intern(tag)
+    let id = doc.nodes.len()
+    doc.nodes.push(blank(.Element, name, ""))
+    id
+}
+
+pub fn Document.create_text(mut doc: Document, move data: str) -> u64 {
+    let id = doc.nodes.len()
+    doc.nodes.push(blank(.Text, 0, data))
+    id
+}
+
+pub fn Document.create_comment(mut doc: Document, move data: str) -> u64 {
+    let id = doc.nodes.len()
+    doc.nodes.push(blank(.Comment, 0, data))
+    id
+}
+
+pub fn Document.create_fragment(mut doc: Document) -> u64 {
+    let id = doc.nodes.len()
+    doc.nodes.push(blank(.Fragment, 0, ""))
+    id
+}
+
+/// Unlinks `node` from its parent. Does nothing for an already detached node.
+pub fn Document.detach(mut doc: Document, node: u64) {
+    let parent = doc.nodes[node].parent
+    if node == 0 || (parent == NONE && doc.nodes[node].prev == NONE && doc.nodes[0].first_child != node) {
+        return
+    }
+    let prev = doc.nodes[node].prev
+    let next = doc.nodes[node].next
+    if prev == NONE {
+        doc.nodes[parent].first_child = next
+    } else {
+        doc.nodes[prev].next = next
+    }
+    if next == NONE {
+        doc.nodes[parent].last_child = prev
+    } else {
+        doc.nodes[next].prev = prev
+    }
+    doc.nodes[node].parent = NONE
+    doc.nodes[node].prev = NONE
+    doc.nodes[node].next = NONE
+}
+
+/// True when `node` is `ancestor` or sits below it.
+pub fn Document.contains(doc: Document, ancestor: u64, node: u64) -> bool {
+    let at = node
+    loop {
+        if at == ancestor {
+            return true
+        }
+        if at == 0 {
+            return false
+        }
+        let up = doc.nodes[at].parent
+        // A top-level node has parent 0 (the document) and so does a detached
+        // one; only the attached one counts as inside the document.
+        if up == 0 && ancestor == 0 {
+            return doc.is_top_level(at)
+        }
+        if up == 0 {
+            return false
+        }
+        at = up
+    }
+}
+
+priv fn Document.is_top_level(doc: Document, node: u64) -> bool {
+    doc.nodes[node].prev != NONE || doc.nodes[0].first_child == node
+}
+
+priv fn Document.check_insert(doc: Document, parent: u64, child: u64) fails { HierarchyError } {
+    let kind = doc.nodes[parent].kind
+    if child == 0 || kind is .Text || kind is .Comment {
+        fail HierarchyError { node: child }
+    }
+    // Walk up from `parent`; meeting `child` would create a cycle.
+    let at = parent
+    while at != 0 {
+        if at == child {
+            fail HierarchyError { node: child }
+        }
+        at = doc.nodes[at].parent
+    }
+}
+
+/// Inserts `child` under `parent` before `before`, or last when `before` is
+/// `NONE`. A fragment moves its children and stays behind, empty.
+pub fn Document.insert_before(mut doc: Document, parent: u64, child: u64, before: u64) fails { HierarchyError } {
+    doc.check_insert(parent, child)?
+    if before != NONE && (doc.nodes[before].parent != parent || before == child) {
+        fail HierarchyError { node: before }
+    }
+    if before != NONE && parent == 0 && !doc.is_top_level(before) {
+        fail HierarchyError { node: before }
+    }
+    if doc.nodes[child].kind is .Fragment {
+        loop {
+            let first = doc.nodes[child].first_child
+            if first == NONE {
+                break
+            }
+            doc.insert_before(parent, first, before)?
+        }
+        return
+    }
+    doc.detach(child)
+    let prev = if before == NONE { doc.nodes[parent].last_child } else { doc.nodes[before].prev }
+    doc.nodes[child].parent = parent
+    doc.nodes[child].prev = prev
+    doc.nodes[child].next = before
+    if prev == NONE {
+        doc.nodes[parent].first_child = child
+    } else {
+        doc.nodes[prev].next = child
+    }
+    if before == NONE {
+        doc.nodes[parent].last_child = child
+    } else {
+        doc.nodes[before].prev = child
+    }
+}
+
+pub fn Document.append_child(mut doc: Document, parent: u64, child: u64) fails { HierarchyError } {
+    doc.insert_before(parent, child, NONE)?
+}
+
+/// Sets an attribute, replacing an existing value.
+pub fn Document.set_attr(mut doc: Document, node: u64, name: str, move value: str) {
+    let id = doc.intern(name)
+    for i in 0..doc.nodes[node].attrs.len() {
+        if doc.nodes[node].attrs[i].name == id {
+            doc.nodes[node].attrs[i].value = value
+            return
+        }
+    }
+    doc.nodes[node].attrs.push(Attr { name: id, value: value })
+}
+
+pub fn Document.attr(doc: Document, node: u64, name: str) -> Option<str> {
+    for i in 0..doc.nodes[node].attrs.len() {
+        if doc.names[doc.nodes[node].attrs[i].name] == name {
+            return .Some(doc.nodes[node].attrs[i].value.clone())
+        }
+    }
+    .None
+}
+
+/// Next node after `node` in document order, staying inside `root`.
+/// Returns `NONE` at the end. Uses no recursion and no allocation.
+pub fn Document.next_in_tree(doc: Document, root: u64, node: u64) -> u64 {
+    if doc.nodes[node].first_child != NONE {
+        return doc.nodes[node].first_child
+    }
+    let at = node
+    while at != root {
+        if doc.nodes[at].next != NONE {
+            return doc.nodes[at].next
+        }
+        at = doc.nodes[at].parent
+    }
+    NONE
+}
+
+pub fn Document.text_content(doc: Document, root: u64) -> str {
+    if doc.nodes[root].kind is .Text || doc.nodes[root].kind is .Comment {
+        return doc.nodes[root].data.clone()
+    }
+    let out = ""
+    let at = doc.next_in_tree(root, root)
+    while at != NONE {
+        if doc.nodes[at].kind is .Text {
+            out.push(doc.nodes[at].data)
+        }
+        at = doc.next_in_tree(root, at)
+    }
+    out
+}
+
+priv fn has_class(classes: str, wanted: str) -> bool {
+    for part in classes.split(" ") {
+        if part == wanted {
+            return true
+        }
+    }
+    false
+}
+
+priv fn Document.matches(doc: Document, node: u64, selector: str) -> bool {
+    if !(doc.nodes[node].kind is .Element) {
+        return false
+    }
+    if selector.starts_with("#") {
+        return match doc.attr(node, "id") {
+            .Some(v) => v == selector[1..selector.len()],
+            .None => false,
+        }
+    }
+    if selector.starts_with(".") {
+        return match doc.attr(node, "class") {
+            .Some(v) => has_class(v, selector[1..selector.len()]),
+            .None => false,
+        }
+    }
+    doc.names[doc.nodes[node].name] == selector
+}
+
+/// First descendant of `root` matching one simple selector: `tag`, `#id` or
+/// `.class`. Combinators and compound selectors are not implemented.
+pub fn Document.query(doc: Document, root: u64, selector: str) -> Option<u64> {
+    let at = doc.next_in_tree(root, root)
+    while at != NONE {
+        if doc.matches(at, selector) {
+            return .Some(at)
+        }
+        at = doc.next_in_tree(root, at)
+    }
+    .None
+}
+
+pub fn Document.query_all(doc: Document, root: u64, selector: str) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let at = doc.next_in_tree(root, root)
+    while at != NONE {
+        if doc.matches(at, selector) {
+            found.push(at)
+        }
+        at = doc.next_in_tree(root, at)
+    }
+    found
+}
+
+/// Compact tree form for tests and debugging: `tag(child,child)`, text quoted.
+pub fn Document.outline(doc: Document, root: u64) -> str {
+    let out = ""
+    let at = root
+    loop {
+        match doc.nodes[at].kind {
+            .Document => out.push("#doc"),
+            .Fragment => out.push("#frag"),
+            .Element => out.push(doc.names[doc.nodes[at].name]),
+            .Text => {
+                out.push("'")
+                out.push(doc.nodes[at].data)
+                out.push("'")
+            },
+            .Comment => out.push("#comment"),
+        }
+        if doc.nodes[at].first_child != NONE {
+            out.push("(")
+            at = doc.nodes[at].first_child
+            continue
+        }
+        while at != root && doc.nodes[at].next == NONE {
+            out.push(")")
+            at = doc.nodes[at].parent
+        }
+        if at == root {
+            return out
+        }
+        out.push(",")
+        at = doc.nodes[at].next
+    }
+}

@@ -1,0 +1,608 @@
+namespace motor
+
+// The browser's own pages: the first one, history, bookmarks, downloads,
+// extensions, settings and clearing. They are plain HTML that our own engine
+// shows, so none of them needs Chromium. Their links to `blood:hacer?` go to
+// `user.rs`, and those to `blood:orden?` are commands of the window. What they
+// tell comes from `told.rs`, as lines with tabs between their parts.
+
+/// Rows shown at once. Thousands together would take a while to draw, and much
+/// memory.
+const ROWS: u64 = 200
+
+const STYLE: str = "body{margin:0;background:#0a0a0b;color:#edeae7;font:14px 'Segoe UI'}a{color:#edeae7;text-decoration:none}.todo{display:flex}.lado{width:236px;padding:22px 12px 0 14px;flex-shrink:0;box-sizing:border-box}.lado h1{display:flex;align-items:center;font-size:20px;font-weight:600;margin:0 0 18px 11px}.lado h1 img{margin:0 10px 0 0}.lado a{display:flex;align-items:center;height:38px;margin:0 0 4px;border-radius:7px;color:#c4bfc1}.lado a b{width:3px;height:16px;border-radius:2px;margin:0 11px 0 0}.lado a i{font:16px 'Segoe Fluent Icons';width:28px}.lado a.aqui{background:#1e1e21;color:#fff}.lado a.aqui b{background:#e5323a}.centro{width:760px;max-width:100%;margin:0 auto;padding:22px 24px 60px}.lleno{flex:1;min-width:0}h2{font-size:15px;font-weight:600;margin:26px 0 10px}.caja{background:#151517;border:1px solid #242427;border-radius:8px;padding:4px 0;margin:0 0 16px}.fila{display:flex;align-items:center;padding:10px 20px}.fila+.fila{border-top:1px solid #1f1f22}.hora{width:58px;color:#948e93;font-size:12px;flex-shrink:0}.icono{width:16px;height:16px;margin:0 14px 0 0;flex-shrink:0}.nada{color:#948e93;text-align:center;padding:60px 0}.nombre{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.sitio{color:#948e93;font-size:12px;margin:0 0 0 10px}.quita{color:#948e93;font-size:12px;margin:0 0 0 16px;flex-shrink:0}.boton{display:inline-block;background:#28282c;border:0;border-radius:6px;padding:7px 16px;color:#edeae7;font-size:13px;margin:0 8px 0 0}.lleno-boton{background:#e5323a;color:#fff}.fila .boton{margin:0}.carpeta{font:16px 'Segoe Fluent Icons';width:30px;color:#c4bfc1;flex-shrink:0}.sube{color:#948e93}.sin{background:#28282c;border-radius:8px;color:#edeae7;font-size:9px;line-height:16px;text-align:center}input{background:#151517;color:#edeae7;border:1px solid #2e2e32;border-radius:8px;height:40px;width:100%;padding:0 20px;font:14px 'Segoe UI';box-sizing:border-box}.campo input{border-radius:6px;border-color:#4a474c;height:36px;padding:0 12px}.campo{margin:0 0 12px;color:#948e93;font-size:12px}.aviso{background:#4a2024;color:#ffd9da;border-radius:9px;padding:12px 20px;margin:16px 0}.sub{color:#948e93;font-size:12px;margin:3px 0 0}.si,.no{width:34px;height:18px;border-radius:9px;flex-shrink:0;margin:0 0 0 16px;box-sizing:border-box;padding:3px}.si{background:#e5323a}.no{background:#4a474c}.si b,.no b{display:block;width:12px;height:12px;border-radius:6px;background:#fff}.si b{margin:0 0 0 16px}.elige{display:block;padding:9px 20px}.elige b{display:inline-block;width:16px;height:16px;box-sizing:border-box;border-radius:8px;background:#948e93;padding:2px;margin:0 14px 0 0;vertical-align:-3px}.elige i{display:block;width:12px;height:12px;border-radius:6px;background:#151517}.elige.esta b{background:#e5323a;padding:5px}.elige.esta i{width:6px;height:6px;border-radius:3px;background:#fff}.barrita{background:#28282c;border-radius:2px;height:4px;margin:8px 0 0}.barrita b{display:block;height:4px;border-radius:2px;background:#e5323a}"
+
+const START_STYLE: str = "body{color:#edeae7;font:14px 'Segoe UI';margin:0;text-align:center}form{margin:272px 20px 0}input{width:640px;max-width:100%;height:50px;border:1px solid #2e2e32;border-radius:25px;background:#151517;color:#edeae7;font:15px 'Segoe UI';padding:0 24px;box-sizing:border-box}.sitios{display:flex;flex-wrap:wrap;justify-content:center;width:600px;max-width:100%;margin:32px auto 40px}.sitio{width:112px;margin:0 19px 20px}.circulo{display:block;width:56px;height:56px;border:1px solid #242427;border-radius:16px;background:#151517;margin:0 auto 9px;font-size:19px;line-height:54px;color:#edeae7;box-sizing:border-box}.foto{line-height:0;padding:15px;box-sizing:border-box}a{color:#c4bfc1;font-size:12px;text-decoration:none}.nota{color:#948e93;line-height:22px;margin:0 20px 40px}"
+
+/// The address, the name and the symbol of each page.
+const SHEETS: str = "historial Historial xe81c|marcadores Marcadores xe728|descargas Descargas xe896|extensiones Extensiones xea86|importar Importar xe8b5|borrar Borrar_datos xe74d|ajustes Configuración xe713"
+
+/// For the first page, until the user has sites of their own.
+const USUAL: str = "https://www.youtube.com/ YouTube|https://mail.google.com/ Gmail|https://es.wikipedia.org/ Wikipedia|https://github.com/ GitHub|https://www.bbc.com/mundo BBC_Mundo|https://maps.google.com/ Maps|https://translate.google.com/ ‹Traductor›|https://news.ycombinator.com/ Hacker_News"
+
+/// What `told.rs` knows of something, as lines.
+priv fn told(what: str) -> str needs { Bridge } {
+    let size = Bridge.told(std.bytes.of_str(what), what.len())
+    if size == 0 {
+        return ""
+    }
+    let bytes: Vec<u8> = []
+    room(mut bytes, size)
+    Bridge.take_told(mut bytes.items.slice_mut(0, size), size)
+    text_of(bytes, size)
+}
+
+/// The lines with at least so many parts.
+priv fn told_rows(text: str, parts: u64) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for line in text.split("\n") {
+        let row = line.split("\t")
+        if row.len() >= parts {
+            out.push(row)
+        }
+    }
+    out
+}
+
+priv fn safe(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+}
+
+/// A link to `blood:hacer?` with what it does; `more` starts with `&amp;`.
+priv fn does(label: str, class: str, what: str, more: str) -> str {
+    "<a class='$class' href='blood:hacer?que=$what$more'>${safe(label)}</a>"
+}
+
+/// The first value of a name in what follows the `?`, or none.
+priv fn value_of(query: str, name: str) -> Option<str> {
+    for part in query.split("&") {
+        let cut: u64 = 0
+        while cut < part.len() && part.byte(cut) != '=' {
+            cut += 1
+        }
+        if part[0..cut] == name && !part.is_empty() {
+            let from = if cut < part.len() { cut + 1 } else { cut }
+            let rest: str = part[from..part.len()].clone()
+            let value = decode_percent(rest.replace("+", " "))
+            return .Some(value)
+        }
+    }
+    .None
+}
+
+priv fn sheet(here: str, search: Option<str>, body: str) -> str needs { Bridge } {
+    let title = ""
+    let side = ""
+    for line in SHEETS.split("|") {
+        let p = line.split(" ")
+        let label = p[1].replace("_", " ")
+        if p[0] == here {
+            title = label.clone()
+        }
+        side.push("<a${if p[0] == here { " class='aqui'" } else { "" }} href='blood:${p[0]}'><b></b><i>&#${p[2]};</i>‹$label›</a>")
+    }
+    let form = ""
+    if search is .Some(q) {
+        form = "<form action='blood:$here'><input name=q value=\"${safe(q)}\" placeholder='‹Buscar en ${page.lower(title)}›'></form>"
+    }
+    let said = told("aviso")
+    let notice = if said.is_empty() { "" } else { "<div class='aviso'>${safe(said)}</div>" }
+    "<!doctype html><title>‹$title›</title><style>$STYLE</style><div class='todo'><div class='lado'><h1><img width=28 height=28 src='icono:isora'>Isora</h1>$side</div><div class='lleno'><div class='centro'>$form$notice$body</div></div></div>"
+}
+
+/// The first `most` characters, or all.
+priv fn first_of(text: str, most: u64) -> str {
+    let n: u64 = 0
+    for i in 0..text.len() {
+        // Bytes 128 to 191 continue a character.
+        if text.byte(i) < 128 || text.byte(i) >= 192 {
+            if n == most {
+                return text[0..i].clone()
+            }
+            n += 1
+        }
+    }
+    text.clone()
+}
+
+priv fn initial(name: str) -> str {
+    if name.is_empty() {
+        return "·"
+    }
+    let c = name.byte(0)
+    if c >= 'a' && c <= 'z' {
+        let out = std.bytes.Bytes.new()
+        out.push_byte(c - 32)
+        return try { out.to_str()? } catch { std.Malformed { .. } => "" }
+    }
+    first_of(name, 1)
+}
+
+/// `there` is "1" if the icon of the server is kept.
+priv fn picture_of(host: str, there: str) -> str {
+    if there == "1" { "<img class='icono' width=16 height=16 src='icono:${safe(host)}'>" } else { "<div class='icono sin'>${safe(initial(host))}</div>" }
+}
+
+priv fn has_icon(host: str) -> str needs { Bridge } {
+    told("icono?h=${encode_query(host)}")
+}
+
+/// A name for a site that only has an address: `docs.rust-lang.org` is Rust-lang.
+priv fn site_name(host: str) -> str {
+    let parts = host.split(".")
+    let n = parts.len()
+    let name = host.clone()
+    if n > 1 {
+        // `jma.go.jp` and `amazon.co.jp` are not Go and Co.
+        let wide = false
+        if n > 2 && parts[n - 1].len() == 2 {
+            for w in "co com go gob gov gouv ac edu or org ne net".split(" ") {
+                if parts[n - 2] == w {
+                    wide = true
+                }
+            }
+        }
+        name = parts[n - (if wide { 3 } else { 2 })].clone()
+    }
+    let first = first_of(name, 1)
+    "${initial(name)}${name[first.len()..name.len()]}"
+}
+
+priv fn short_name(text: str, most: u64) -> str {
+    if first_of(text, most) == text { text.clone() } else { "${first_of(text, most - 1).trim()}…" }
+}
+
+priv fn nothing(text: str) -> str {
+    "<div class='nada'>$text</div>"
+}
+
+/// How many rows a page was asked for.
+priv fn rows_asked(query: str) -> u64 {
+    let n = number(value_of(query, "n") ?? "")
+    if n == 0 { ROWS } else { n }
+}
+
+// ---- Each page ----
+
+priv fn past_page(q: str, most: u64) -> str needs { Bridge } {
+    let body = ""
+    let last = ""
+    let more = false
+    // Hour, day, address, title, server, whether it has an icon.
+    for v in told_rows(told("pasado?n=$most&q=${encode_query(q)}"), 1) {
+        if v.len() < 6 {
+            more = more || v[0] == "+"
+            continue
+        }
+        if v[1] != last {
+            body.push(if last.is_empty() { "" } else { "</div>" })
+            body.push("<h2>${v[1]}</h2><div class='caja'>")
+            last = v[1].clone()
+        }
+        let title = if v[3].is_empty() { v[2].clone() } else { v[3].clone() }
+        body.push("<div class='fila'><span class='hora'>${v[0]}</span>${picture_of(v[4], v[5])}<div class='nombre'><a href=\"${safe(v[2])}\">${safe(title)}</a><span class='sitio'>${safe(v[4])}</span></div>${does("‹Quitar›", "quita", "visita-fuera", "&amp;u=${encode_query(v[2])}")}</div>")
+    }
+    if last.is_empty() {
+        body = nothing(if q.is_empty() { "‹Aquí aparecerán las páginas que visites›" } else { "‹No hay páginas con esas palabras›" })
+    } else {
+        body.push("</div>")
+    }
+    if more {
+        body.push("<a class='boton' href='blood:historial?q=${encode_query(q)}&amp;n=${most + ROWS}'>‹Ver más›</a>")
+    }
+    sheet("historial", .Some(q.clone()), body)
+}
+
+priv fn mark_field(name: str, label: str, value: str) -> str {
+    "<div class='campo'>$label<br><input name=$name value=\"${safe(value)}\"></div>"
+}
+
+priv fn mark_form(url: str, title: str, folder: str, new: bool) -> str {
+    let fields = "${mark_field("nombre", "‹Nombre›", title)}${mark_field("direccion", "‹Dirección›", url)}${mark_field("carpeta", "‹Carpeta (vacío para la barra)›", folder)}"
+    "<div class='caja' style='padding:18px 20px;margin-top:16px'><form action='blood:hacer'><input type=hidden name=que value=marca><input type=hidden name=u value=\"${safe(url)}\">$fields<button class='boton lleno-boton'>${if new { "‹Añadir›" } else { "‹Guardar›" }}</button> <a class='boton' href='blood:marcadores'>‹Cancelar›</a></form></div>"
+}
+
+/// With many bookmarks, one folder at a time: that of the address, or the bar
+/// and the names of the others.
+priv fn marks_page(query: str) -> str needs { Bridge } {
+    let q = value_of(query, "q") ?? ""
+    let edit = value_of(query, "editar") ?? ""
+    let new = !(value_of(query, "nuevo") ?? "").is_empty()
+    let most = rows_asked(query)
+    let text = told("marcas?q=${encode_query(q)}")
+    if text == "!" {
+        return sheet("marcadores", .None, nothing("‹No se pudieron leer los marcadores›"))
+    }
+    // Whether it has the words, address, title, folder.
+    let all = told_rows(text, 4)
+    let body = ""
+    let form = new
+    if new {
+        body.push(mark_form("", "", "", true))
+    } else if !edit.is_empty() {
+        for m in all {
+            if !form && m[1] == edit {
+                body.push(mark_form(m[1], m[2], m[3], false))
+                form = true
+            }
+        }
+    }
+    if !form {
+        body.push("<div style='margin:16px 0'><a class='boton' href='blood:marcadores?nuevo=1'>‹Añadir marcador›</a><a class='boton' href='blood:importar'>‹Importar de otro navegador›</a></div>")
+    }
+    let folders: Vec<str> = [""]
+    let counts: Vec<u64> = [0]
+    let fit: u64 = 0
+    for m in all {
+        if m[0] == "1" {
+            fit += 1
+        }
+        let at: u64 = 0
+        while at < folders.len() && folders[at] != m[3] {
+            at += 1
+        }
+        if at == folders.len() {
+            folders.push(m[3].clone())
+            counts.push(0)
+        }
+        counts[at] += 1
+    }
+    let asked = value_of(query, "carpeta")
+    let one = q.trim().is_empty() && (asked is .Some(_) || fit > ROWS)
+    let which = asked ?? ""
+    let some = false
+    let left = most
+    let more = false
+    if one && which.is_empty() && folders.len() > 1 {
+        some = true
+        let names = ""
+        for i in 1..folders.len() {
+            names.push("<a class='fila' href='blood:marcadores?carpeta=${encode_query(folders[i])}'><i class='carpeta'>&#xe8b7;</i><span class='nombre'>${safe(folders[i])}</span><span class='sitio'>${counts[i]}</span></a>")
+        }
+        body.push("<h2>‹Carpetas›</h2><div class='caja'>$names</div>")
+    }
+    for folder in folders {
+        if one && folder != which {
+            continue
+        }
+        let rows = ""
+        for m in all {
+            if m[0] != "1" || m[3] != folder {
+                continue
+            }
+            if left == 0 {
+                more = true
+                break
+            }
+            left -= 1
+            let host = host_of(m[1])
+            let title = if m[2].is_empty() { m[1].clone() } else { m[2].clone() }
+            rows.push("<div class='fila'>${picture_of(host, has_icon(host))}<div class='nombre'><a href=\"${safe(m[1])}\">${safe(title)}</a><span class='sitio'>${safe(host)}</span></div><a class='quita' href='blood:marcadores?editar=${encode_query(m[1])}'>‹Editar›</a>${does("‹Eliminar›", "quita", "marca-fuera", "&amp;u=${encode_query(m[1])}")}</div>")
+        }
+        if !rows.is_empty() {
+            some = true
+            let name = if folder.is_empty() { "‹Barra de marcadores›" } else { safe(folder) }
+            let back = if one && !folder.is_empty() { "<a class='sube' href='blood:marcadores'>‹Marcadores›</a> › " } else { "" }
+            body.push("<h2>$back$name</h2><div class='caja'>$rows</div>")
+        }
+    }
+    if more {
+        let folder = if one { "&amp;carpeta=${encode_query(which)}" } else { "" }
+        body.push("<a class='boton' href='blood:marcadores?q=${encode_query(q)}$folder&amp;n=${most + ROWS}'>‹Ver más›</a>")
+    }
+    if !some {
+        body.push(nothing(if q.is_empty() { "‹Para guardar una página, pulsa la estrella de la barra de direcciones›" } else { "‹No hay marcadores con esas palabras›" }))
+    }
+    sheet("marcadores", .Some(q.clone()), body)
+}
+
+/// Bytes as people say them, with the comma of Spanish or a point.
+priv fn size_said(bytes: u64, comma: bool) -> str {
+    if bytes < 1024 {
+        return "$bytes B"
+    }
+    let unit: u64 = 1024
+    let name = "KB"
+    if bytes >= 1073741824 {
+        unit = 1073741824
+        name = "GB"
+    } else if bytes >= 1048576 {
+        unit = 1048576
+        name = "MB"
+    }
+    // Tenths, rounded.
+    let n = (bytes * 10 + unit / 2) / unit
+    "${n / 10}${if comma { "," } else { "." }}${n % 10} $name"
+}
+
+/// Number, day, state, whether it waits, bytes, all of them, name, server and
+/// whether the file is there.
+priv fn load_row(d: Vec<str>, comma: bool) -> str {
+    let id = "&amp;i=${d[0]}"
+    let got = number(d[4])
+    let total = number(d[5])
+    let under = "<div class='sub'>‹Cancelada›</div>"
+    let links = ""
+    if d[2] == "0" {
+        let share = if total > 0 { got * 100 / total } else { 0 }
+        let said = if total > 0 { "${size_said(got, comma)} de ${size_said(total, comma)} ($share %)" } else { size_said(got, comma) }
+        under = "<div class='sub'>$said</div><div class='barrita'><b style='width:$share%'></b></div>"
+        links = "${if d[3] == "1" { does("‹Seguir›", "quita", "bajada-sigue", id) } else { does("‹Pausar›", "quita", "bajada-pausa", id) }}${does("‹Cancelar›", "quita", "bajada-parar", id)}"
+    } else {
+        links = does("‹Quitar›", "quita", "bajada-fuera", id)
+        if d[2] == "1" {
+            let there = d[8] == "1"
+            under = "<div class='sub'>${if there { "${size_said(total, comma)} · " } else { "‹Eliminado› · " }}${safe(d[7])}</div>"
+            if there {
+                links = "${does("‹Mostrar en carpeta›", "quita", "bajada-carpeta", id)}$links"
+            }
+        }
+    }
+    let title = if d[2] == "1" { does(d[6], "", "bajada-abrir", id) } else { safe(d[6]) }
+    "<div class='fila'><div class='nombre'>$title$under</div>$links</div>"
+}
+
+priv fn loads_page(q: str, most: u64) -> str needs { Bridge } {
+    let comma = told("idioma") == "1"
+    let body = ""
+    let last = ""
+    let more = false
+    for d in told_rows(told("bajadas?n=$most&q=${encode_query(q)}"), 1) {
+        if d.len() < 9 {
+            more = more || d[0] == "+"
+            continue
+        }
+        if d[1] != last {
+            body.push(if last.is_empty() { "" } else { "</div>" })
+            body.push("<h2>${d[1]}</h2><div class='caja'>")
+            last = d[1].clone()
+        }
+        body.push(load_row(d, comma))
+    }
+    if last.is_empty() {
+        body = nothing(if q.is_empty() { "‹Aquí aparecerán los archivos que descargues›" } else { "‹No hay descargas con esas palabras›" })
+    } else {
+        body.push("</div>")
+        if more {
+            body.push("<a class='boton' href='blood:descargas?q=${encode_query(q)}&amp;n=${most + ROWS}'>‹Ver más›</a>")
+        }
+        body.push(does("‹Borrar la lista›", "boton", "bajadas-fuera", ""))
+    }
+    sheet("descargas", .Some(q.clone()), body)
+}
+
+priv fn order_link(label: str, what: u64) -> str {
+    "<a class='quita' href='blood:orden?$what'>$label</a>"
+}
+
+/// `list` has the lines of `bb_extensions`.
+priv fn extension_rows(list: str) -> str {
+    let rows = ""
+    let i: u64 = 0
+    for line in list.split("\n") {
+        let p = line.split("\t")
+        if line.is_empty() {
+            continue
+        }
+        let first = EXTENSION + 8 * i
+        i += 1
+        if p.len() != 5 {
+            continue
+        }
+        let on = p[2] == "1"
+        let links = ""
+        if on && !p[4].is_empty() {
+            links.push(order_link("‹Abrir›", first + 5))
+        }
+        if on && !p[3].is_empty() {
+            links.push(order_link("‹Opciones›", first + 4))
+        }
+        links.push(order_link("‹Actualizar›", first + 3))
+        links.push(order_link("‹Quitar›", first + 2))
+        rows.push("<div class='fila'><div class='nombre'>${safe(p[1])}</div>$links<a class='${if on { "si" } else { "no" }}' href='blood:orden?${if on { first + 1 } else { first }}'><b></b></a></div>")
+    }
+    rows
+}
+
+priv fn extensions_page() -> str needs { Bridge } {
+    let rows = extension_rows(told("extensiones"))
+    let list = if rows.is_empty() { nothing("‹Aún no tienes extensiones›") } else { "<h2>‹Tus extensiones›</h2><div class='caja'>$rows</div>" }
+    sheet("extensiones", .None, "$list<a class='boton' href='https://chromewebstore.google.com/'>‹Tienda de Chrome›</a><a class='boton' href='https://microsoftedge.microsoft.com/addons/'>‹Tienda de Edge›</a><p class='sub' style='margin-top:18px'>‹Abre la página de una extensión en su tienda y pulsa el botón de la pieza de puzle para agregarla.›</p>")
+}
+
+priv fn switch_row(label: str, under: str, name: str) -> str needs { Bridge } {
+    let on = told("ajuste?n=$name") == "si"
+    let more = if under.is_empty() { "" } else { "<div class='sub'>$under</div>" }
+    "<div class='fila'><div class='nombre'>$label$more</div><a class='${if on { "si" } else { "no" }}' href='blood:hacer?que=ajuste&amp;n=$name&amp;v=${if on { "no" } else { "si" }}'><b></b></a></div>"
+}
+
+/// `options` are value, label, value, label…
+priv fn choice_rows(name: str, options: Vec<str>) -> str needs { Bridge } {
+    let now = told("ajuste?n=$name")
+    let out = ""
+    let i: u64 = 0
+    while i + 1 < options.len() {
+        out.push("<a class='${if now == options[i] { "elige esta" } else { "elige" }}' href='blood:hacer?que=ajuste&amp;n=$name&amp;v=${options[i]}'><b><i></i></b>${options[i + 1]}</a>")
+        i += 2
+    }
+    out
+}
+
+priv fn settings_page() -> str needs { Bridge } {
+    let searches: Vec<str> = []
+    for s in told_rows(told("buscadores"), 3) {
+        searches.push(s[0].clone())
+        searches.push(s[1].clone())
+    }
+    let body = "<h2>‹Aspecto›</h2><div class='caja'>"
+    body.push(switch_row("‹Mostrar siempre la barra de marcadores›", "‹Si no, solo aparece en la página de inicio›", "barra"))
+    body.push(switch_row("‹Mostrar el botón de inicio›", "", "casa"))
+    body.push("</div><h2>‹Idioma›</h2><div class='caja'>")
+    body.push(choice_rows("idioma", ["", "‹El de Windows›", "es", "Español", "en", "English", "ja", "日本語"]))
+    body.push("</div><h2>‹Buscador›</h2><div class='caja'>")
+    body.push(choice_rows("buscador", searches))
+    body.push("</div><h2>‹Al iniciar›</h2><div class='caja'>")
+    body.push(choice_rows("inicio", ["nueva", "‹Abrir la página Nueva pestaña›", "seguir", "‹Abrir todo como estaba antes de cerrar›"]))
+    body.push("</div><h2>‹Autocompletar y contraseñas›</h2><div class='caja'>")
+    body.push(switch_row("‹Ofrecer guardar contraseñas›", "‹Quedan cifradas en este equipo. Vale para las páginas que abras a partir de ahora›", "claves"))
+    body.push(switch_row("‹Autocompletar formularios›", "", "autorrelleno"))
+    body.push("</div><h2>‹Tus cosas›</h2><div class='caja'>")
+    body.push(bring_row("‹Importar de otro navegador›", "‹Marcadores, historial, descargas y extensiones›", "<a class='boton' href='blood:importar'>‹Abrir›</a>"))
+    body.push("</div><h2>‹Privacidad›</h2><div class='caja'>")
+    body.push(bring_row("‹Borrar datos de navegación›", "‹Historial, cookies y archivos en caché›", "<a class='boton' href='blood:borrar'>‹Abrir›</a>"))
+    body.push("</div>")
+    sheet("ajustes", .None, body)
+}
+
+priv fn bring_row(label: str, under: str, button: str) -> str {
+    let more = if under.is_empty() { "" } else { "<div class='sub'>$under</div>" }
+    "<div class='fila'><div class='nombre'>$label$more</div>$button</div>"
+}
+
+priv fn bring_link(label: str, class: str, from: str, what: str) -> str {
+    does(label, class, "importar", "&amp;de=${encode_query(from)}&amp;cosa=${encode_query(what)}")
+}
+
+/// What the other browsers of this PC have, and what can be brought.
+priv fn bring_page() -> str needs { Bridge } {
+    let body = ""
+    let from = ""
+    for r in told_rows(told("navegadores"), 4) {
+        if r[0] == "+" {
+            // An extension: its number, its name, whether it is here already.
+            body.push(bring_row(safe(r[2]), "‹Extensión›", if r[3] == "1" { "<span class='quita'>‹Ya está en Isora›</span>" } else { bring_link("‹Importar›", "boton", from, r[1]) }))
+            continue
+        }
+        // A browser: its key, its name with that of the profile, whether it is Firefox.
+        body.push(if from.is_empty() { "" } else { "</div>" })
+        from = r[1].clone()
+        let fox = r[3] == "1"
+        body.push("<h2>${safe(r[2])}</h2><div class='caja'>")
+        body.push(bring_row("‹Todo›", if fox { "‹Marcadores e historial›" } else { "‹Marcadores, historial, descargas y extensiones›" }, bring_link("‹Importar todo›", "boton lleno-boton", from, "todo")))
+        body.push(bring_row("‹Marcadores›", "", bring_link("‹Importar›", "boton", from, "marcadores")))
+        body.push(bring_row(if fox { "‹Historial›" } else { "‹Historial y descargas›" }, "", bring_link("‹Importar›", "boton", from, "historial")))
+    }
+    if from.is_empty() {
+        body = "<h2>‹Navegadores de este equipo›</h2><p class='sub'>‹No encontré otro navegador con datos.›</p>"
+    } else {
+        body.push("</div>")
+    }
+    let file = bring_row("‹Archivo de marcadores (HTML)›", "‹Casi todos los navegadores lo guardan desde su página de marcadores›", does("‹Elegir archivo›", "boton", "importar-archivo", ""))
+    body.push("<h2>‹Cualquier otro navegador›</h2><div class='caja'>$file</div><p class='sub' style='line-height:20px'>‹El otro navegador se queda como está. Las contraseñas y las sesiones no se importan: cada navegador las cifra para que ningún otro programa las lea. Isora ofrece guardar cada contraseña cuando entras en un sitio.›</p>")
+    sheet("importar", .None, body)
+}
+
+priv fn clear_page() -> str needs { Bridge } {
+    let body = "<h2>‹Borrar datos de navegación, desde siempre›</h2><div class='caja'>"
+    body.push(bring_row("‹Historial de navegación y de descargas›", "‹Las listas de esta aplicación, no los archivos›", does("‹Borrar›", "boton", "borrar", "&amp;cosa=historial")))
+    body.push(bring_row("‹Cookies y datos de los sitios›", "‹Cierra tu sesión en casi todos los sitios›", does("‹Borrar›", "boton", "borrar", "&amp;cosa=cookies")))
+    body.push(bring_row("‹Imágenes y archivos en caché›", "‹Algunos sitios tardarán más la próxima vez›", does("‹Borrar›", "boton", "borrar", "&amp;cosa=cache")))
+    body.push("</div>${does("‹Borrar todo lo anterior›", "boton lleno-boton", "borrar", "&amp;cosa=todo")}<p class='sub' style='margin-top:18px'>‹No se puede deshacer. Los marcadores, las contraseñas y los archivos descargados se quedan.›</p>")
+    sheet("borrar", .None, body)
+}
+
+/// One of the sites of the first page.
+priv struct Tile {
+    url: str
+    label: str
+    host: str
+}
+
+/// The first page. The logo above the search is drawn by `draw_start`.
+priv fn start_page() -> str needs { Bridge } {
+    let chosen = told("ajuste?n=buscador")
+    let name = ""
+    let search = ""
+    for s in told_rows(told("buscadores"), 3) {
+        if name.is_empty() || s[0] == chosen {
+            name = s[1].clone()
+            search = s[2].clone()
+        }
+    }
+    // Whether the window is incognito and whether nothing was ever kept.
+    let state = told("estado").split("\t")
+    let private = state[0] == "1"
+    let fresh = state.len() > 1 && state[1] == "1"
+    let usual: Vec<Tile> = []
+    for u in USUAL.split("|") {
+        let p = u.split(" ")
+        usual.push(Tile { url: p[0].clone(), label: said_page(p[1].replace("_", " ")), host: host_of(p[0]) })
+    }
+    let tiles: Vec<Tile> = []
+    // The most visited ones, without the search engines.
+    for f in told_rows(told("sitios"), 2) {
+        let host = host_of(f[0])
+        let label = if f[1] == host { site_name(host) } else { f[1].clone() }
+        for u in usual {
+            if u.host == host {
+                label = u.label.clone()
+            }
+        }
+        tiles.push(Tile { url: f[0].clone(), label: label, host: host })
+    }
+    for u in usual {
+        let there = false
+        for t in tiles {
+            if t.host == u.host {
+                there = true
+            }
+        }
+        if !there && tiles.len() < 8 {
+            tiles.push(Tile { url: u.url.clone(), label: u.label.clone(), host: u.host.clone() })
+        }
+    }
+    let sites = ""
+    for t in tiles {
+        let photo = has_icon(t.host) == "1"
+        let inside = if photo { "<img width=24 height=24 src='icono:${safe(t.host)}'>" } else { safe(initial(t.label)) }
+        let url = safe(t.url)
+        sites.push("<div class='sitio'><a href=\"$url\"><span class='${if photo { "circulo foto" } else { "circulo" }}'>$inside</span></a><a class='pie' href=\"$url\">${safe(short_name(t.label, 16))}</a></div>")
+    }
+    // Whoever has nothing here yet may have it somewhere else.
+    let note = if fresh { "<p class='nota'><a href='blood:importar'>‹Importar de otro navegador›</a></p>" } else if private { "<p class='nota'>‹Estás en modo incógnito. Isora no guardará tu historial, tus cookies ni lo que escribas en formularios.›<br>‹Tu proveedor de internet y los sitios que visites sí pueden ver lo que haces.›</p>" } else { "" }
+    let hint = said_page("‹Busca en {0} o escribe una URL›").replace("{0}", name)
+    "<!doctype html><title>‹Nueva pestaña›</title><style>$START_STYLE</style><form action='${search.split("?")[0]}'><input name=q placeholder='$hint'></form><div class='sitios'>$sites</div>$note"
+}
+
+/// The source of `blood:<what>`, or "" if there is no such page.
+priv fn made_page(what: str) -> str needs { Bridge } {
+    let cut: u64 = 0
+    while cut < what.len() && what.byte(cut) != '?' {
+        cut += 1
+    }
+    let name: str = what[0..cut].clone()
+    let query: str = if cut < what.len() { what[cut + 1..what.len()].clone() } else { "" }
+    let q = value_of(query, "q") ?? ""
+    let made = if name == "inicio" { start_page() } else if name == "historial" { past_page(q, rows_asked(query)) } else if name == "marcadores" { marks_page(query) } else if name == "descargas" { loads_page(q, rows_asked(query)) } else if name == "extensiones" { extensions_page() } else if name == "ajustes" { settings_page() } else if name == "importar" { bring_page() } else if name == "borrar" { clear_page() } else { "" }
+    if made.is_empty() {
+        return made
+    }
+    let out = said_page(made)
+    // So that it is not taken for a page of the internet.
+    Bridge.ours(std.bytes.of_str(out), out.len())
+    out
+}
+
+test "what pages say cannot become markup" {
+    assert safe("<a href='x'>\"&") == "&lt;a href=&#39;x&#39;&gt;&quot;&amp;"
+    assert does("<", "c", "x", "&amp;u=${encode_query("https://a.b/?c='&d")}") == "<a class='c' href='blood:hacer?que=x&amp;u=https%3A%2F%2Fa.b%2F%3Fc%3D%27%26d'>&lt;</a>"
+    let rows = extension_rows("abc\t<b>Uno\t1\to.html\t\n")
+    assert rows.contains("&lt;b&gt;Uno") && rows.contains("blood:orden?4001") && rows.contains("blood:orden?4004") && !rows.contains("Abrir")
+    let load = load_row(["3", "Hoy", "1", "0", "0", "1536", "<x>.zip", "a.b", "1"], true)
+    assert load.contains("&lt;x&gt;.zip") && load.contains("1,5 KB · a.b") && load.contains("bajada-carpeta&amp;i=3")
+}
+
+test "addresses go through our links whole" {
+    for url in ["https://a.es/?q=á b&c=1+2%20#x", "https://翻訳.example/'\"<>", "Niños & más"] {
+        assert (value_of("que=x&u=${encode_query(url)}&v=1", "u") ?? "") == url
+    }
+}
+
+test "sizes, names and values of our pages" {
+    assert size_said(5, true) == "5 B" && size_said(1536, true) == "1,5 KB" && size_said(3221225472, false) == "3.0 GB"
+    assert site_name("www.jma.go.jp") == "Jma" && site_name("t.co") == "T" && site_name("bbc.co.uk") == "Bbc"
+    assert site_name("docs.rust-lang.org") == "Rust-lang" && site_name("localhost") == "Localhost" && site_name("") == "·"
+    assert short_name("abcdef", 4) == "abc…" && short_name("añoñ", 4) == "añoñ" && short_name("ab def", 4) == "ab…" && initial("翻訳") == "翻"
+    assert (value_of("a=1&q=dos+tr%C3%A9s&q=x", "q") ?? "-") == "dos trés" && (value_of("carpeta=", "carpeta") ?? "-") == "" && (value_of("", "q") ?? "-") == "-"
+    assert rows_asked("n=400") == 400 && rows_asked("q=n") == ROWS
+}

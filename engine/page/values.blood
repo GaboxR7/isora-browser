@@ -1,0 +1,423 @@
+namespace page
+
+// Lengths and colours. Arithmetic is on integers: thousandths while a value
+// is computed, whole pixels once it is stored.
+
+/// `auto`, or `px` pixels plus `pct` hundredths of a percent.
+@derive(Copy, Eq)
+pub struct Len {
+    pub auto: bool
+    pub px: i64
+    pub pct: i64
+}
+
+pub const AUTO: Len = Len { auto: true, px: 0, pct: 0 }
+pub const ZERO: Len = Len { auto: false, px: 0, pct: 0 }
+
+pub fn Len.of(l: Len, base: i64) -> i64 {
+    if l.auto { 0 } else { l.px + base * l.pct / 10000 }
+}
+
+/// What relative units refer to, in pixels.
+@derive(Copy)
+pub struct Units {
+    pub em: i64
+    pub root: i64
+    pub vw: i64
+    pub vh: i64
+}
+
+/// `px` and `pct` in thousandths of a pixel and of a percent, `num` in
+/// thousandths of a plain number.
+@derive(Copy)
+priv struct Amount {
+    ok: bool
+    px: i64
+    pct: i64
+    num: i64
+}
+
+@derive(Copy)
+priv struct At {
+    i: u64
+}
+
+const BAD: Amount = Amount { ok: false, px: 0, pct: 0, num: 0 }
+const LIMIT: i64 = 1_000_000_000
+
+priv fn is_letter(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-'
+}
+
+priv fn skip(text: str, mut at: At) {
+    while at.i < text.len() && text.byte(at.i) <= ' ' {
+        at.i += 1
+    }
+}
+
+priv fn small(v: i64) -> i64 {
+    std.num.clamp(v, 0 - LIMIT, LIMIT)
+}
+
+/// A decimal number in thousandths.
+priv fn decimal(text: str, mut at: At) -> Option<i64> {
+    let i = at.i
+    let negative = false
+    if i < text.len() && (text.byte(i) == '-' || text.byte(i) == '+') {
+        negative = text.byte(i) == '-'
+        i += 1
+    }
+    let value: i64 = 0
+    let scale: i64 = 1000
+    let seen = false
+    let dot = false
+    while i < text.len() {
+        let c = text.byte(i)
+        if c >= '0' && c <= '9' {
+            seen = true
+            if !dot {
+                value = std.num.min(value * 10 + (c - '0').to_i64() * 1000, LIMIT)
+            } else if scale > 1 {
+                scale = scale / 10
+                value += (c - '0').to_i64() * scale
+            }
+        } else if c == '.' && !dot {
+            dot = true
+        } else {
+            break
+        }
+        i += 1
+    }
+    if !seen {
+        return .None
+    }
+    at.i = i
+    .Some(if negative { 0 - value } else { value })
+}
+
+priv fn with_unit(n: i64, unit: str, u: Units) -> Amount {
+    let out = Amount { ok: true, px: 0, pct: 0, num: 0 }
+    if unit.is_empty() {
+        out.num = n
+    } else if unit == "%" {
+        out.pct = n
+    } else if unit == "px" {
+        out.px = n
+    } else if unit == "em" {
+        out.px = n * u.em
+    } else if unit == "rem" {
+        out.px = n * u.root
+    } else if unit == "vw" || unit == "dvw" || unit == "svw" || unit == "cqw" {
+        out.px = n * u.vw / 100
+    } else if unit == "vh" || unit == "dvh" || unit == "svh" || unit == "lvh" {
+        out.px = n * u.vh / 100
+    } else if unit == "pt" {
+        out.px = n * 4 / 3
+    } else if unit == "ch" || unit == "ex" {
+        out.px = n * u.em / 2
+    } else {
+        return BAD
+    }
+    out.px = small(out.px)
+    out
+}
+
+priv fn flat(a: Amount, u: Units) -> i64 {
+    a.px + a.num + a.pct * u.vw / 100
+}
+
+priv fn factor(text: str, mut at: At, u: Units, depth: u64) -> Amount {
+    skip(text, mut at)
+    if at.i >= text.len() || depth > 12 {
+        return BAD
+    }
+    if text.byte(at.i) == '(' {
+        at.i += 1
+        return group(text, mut at, "", u, depth)
+    }
+    if decimal(text, mut at) is .Some(n) {
+        let from = at.i
+        while at.i < text.len() && (is_letter(text.byte(at.i)) || text.byte(at.i) == '%') {
+            at.i += 1
+        }
+        let unit: str = text[from..at.i].clone()
+        return with_unit(n, unit, u)
+    }
+    let from = at.i
+    while at.i < text.len() && is_letter(text.byte(at.i)) {
+        at.i += 1
+    }
+    if at.i == from || at.i >= text.len() || text.byte(at.i) != '(' {
+        return BAD
+    }
+    let name: str = text[from..at.i].clone()
+    at.i += 1
+    group(text, mut at, name, u, depth)
+}
+
+/// The rest of `(...)`, or of `min(...)`, `max(...)`, `clamp(...)`.
+priv fn group(text: str, mut at: At, name: str, u: Units, depth: u64) -> Amount {
+    let result = BAD
+    let count: u64 = 0
+    loop {
+        let v = sum(text, mut at, u, depth + 1)
+        if !v.ok {
+            return BAD
+        }
+        if count == 0 {
+            result = v
+        } else {
+            let a = flat(result, u)
+            let b = flat(v, u)
+            let least = name == "min" || (name == "clamp" && count == 2)
+            result = Amount { ok: true, px: if least { std.num.min(a, b) } else { std.num.max(a, b) }, pct: 0, num: 0 }
+        }
+        count += 1
+        skip(text, mut at)
+        if at.i >= text.len() {
+            return BAD
+        }
+        let c = text.byte(at.i)
+        at.i += 1
+        if c == ')' {
+            break
+        }
+        if c != ',' {
+            return BAD
+        }
+    }
+    result
+}
+
+priv fn product(text: str, mut at: At, u: Units, depth: u64) -> Amount {
+    let a = factor(text, mut at, u, depth)
+    while a.ok {
+        skip(text, mut at)
+        if at.i >= text.len() || (text.byte(at.i) != '*' && text.byte(at.i) != '/') {
+            break
+        }
+        let divide = text.byte(at.i) == '/'
+        at.i += 1
+        let b = factor(text, mut at, u, depth)
+        if !b.ok {
+            return BAD
+        }
+        if divide {
+            if b.num == 0 {
+                return BAD
+            }
+            a = Amount { ok: true, px: a.px * 1000 / b.num, pct: a.pct * 1000 / b.num, num: a.num * 1000 / b.num }
+        } else {
+            // One side has to be a plain number.
+            let k = if b.num != 0 { b.num } else { a.num }
+            let v = if b.num != 0 { a } else { b }
+            a = Amount { ok: true, px: v.px * k / 1000, pct: v.pct * k / 1000, num: v.num * k / 1000 }
+        }
+        a.px = small(a.px)
+        a.pct = small(a.pct)
+        a.num = small(a.num)
+    }
+    a
+}
+
+priv fn sum(text: str, mut at: At, u: Units, depth: u64) -> Amount {
+    let a = product(text, mut at, u, depth)
+    while a.ok {
+        skip(text, mut at)
+        if at.i >= text.len() || (text.byte(at.i) != '+' && text.byte(at.i) != '-') {
+            break
+        }
+        let sign: i64 = if text.byte(at.i) == '-' { -1 } else { 1 }
+        at.i += 1
+        let b = product(text, mut at, u, depth)
+        if !b.ok {
+            return BAD
+        }
+        a = Amount { ok: true, px: small(a.px + b.px * sign), pct: small(a.pct + b.pct * sign), num: small(a.num + b.num * sign) }
+    }
+    a
+}
+
+/// Nearest whole pixel, except that a thin line never disappears.
+priv fn whole(v: i64) -> i64 {
+    if v > 0 && v < 1000 { 1 } else if v >= 0 { (v + 500) / 1000 } else { (v - 500) / 1000 }
+}
+
+/// A length, percentage or `auto`. A bare number is only valid when it is 0.
+pub fn length(text: str, u: Units) -> Option<Len> {
+    if text == "auto" || text == "none" || text == "normal" {
+        return .Some(AUTO)
+    }
+    let at = At { i: 0 }
+    let v = factor(text, mut at, u, 0)
+    if !v.ok || at.i != text.len() || v.num != 0 {
+        return .None
+    }
+    .Some(Len { auto: false, px: whole(v.px), pct: v.pct / 10 })
+}
+
+/// A plain number in thousandths.
+pub fn number(text: str) -> Option<i64> {
+    let at = At { i: 0 }
+    let v = factor(text, mut at, Units { em: 16, root: 16, vw: 1200, vh: 700 }, 0)
+    if !v.ok || at.i != text.len() || v.px != 0 || v.pct != 0 { .None } else { .Some(v.num) }
+}
+
+/// Splits at `sep`, outside parentheses and quotes, dropping empty parts.
+pub fn split_top(text: str, sep: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    let depth: u64 = 0
+    let quote: u8 = 0
+    let start: u64 = 0
+    for i in 0..text.len() + 1 {
+        let end = i == text.len()
+        let c = if end { sep } else { text.byte(i) }
+        if end || (c == sep && depth == 0 && quote == 0) {
+            let part: str = text[start..i].trim().clone()
+            if !part.is_empty() {
+                out.push(part)
+            }
+            start = i + 1
+        } else if quote != 0 {
+            if c == quote {
+                quote = 0
+            }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == '(' {
+            depth += 1
+        } else if c == ')' && depth > 0 {
+            depth -= 1
+        }
+    }
+    out
+}
+
+const NAMES: str = "black:000000 white:ffffff red:ff0000 green:008000 blue:0000ff yellow:ffff00 gray:808080 grey:808080 silver:c0c0c0 maroon:800000 purple:800080 fuchsia:ff00ff magenta:ff00ff lime:00ff00 olive:808000 navy:000080 teal:008080 aqua:00ffff cyan:00ffff orange:ffa500 pink:ffc0cb brown:a52a2a gold:ffd700 tomato:ff6347 crimson:dc143c coral:ff7f50 salmon:fa8072 khaki:f0e68c indigo:4b0082 violet:ee82ee beige:f5f5dc ivory:fffff0 snow:fffafa tan:d2b48c lightgray:d3d3d3 lightgrey:d3d3d3 darkgray:a9a9a9 darkgrey:a9a9a9 dimgray:696969 dimgrey:696969 whitesmoke:f5f5f5 gainsboro:dcdcdc lightblue:add8e6 skyblue:87ceeb steelblue:4682b4 royalblue:4169e1 darkblue:00008b darkred:8b0000 darkgreen:006400 lightyellow:ffffe0 aliceblue:f0f8ff ghostwhite:f8f8ff slategray:708090 dodgerblue:1e90ff rebeccapurple:663399 firebrick:b22222 lavender:e6e6fa linen:faf0e6"
+
+priv fn hex_digit(c: u8) -> Option<i64> {
+    if c >= '0' && c <= '9' { return .Some((c - '0').to_i64()) }
+    if c >= 'a' && c <= 'f' { return .Some((c - 'a').to_i64() + 10) }
+    if c >= 'A' && c <= 'F' { return .Some((c - 'A').to_i64() + 10) }
+    .None
+}
+
+/// Packs a colour as alpha, red, green, blue, each 0 to 255.
+pub fn rgba(r: i64, g: i64, b: i64, a: i64) -> u32 {
+    let part = std.num.clamp(a, 0, 255)
+    part = part * 256 + std.num.clamp(r, 0, 255)
+    part = part * 256 + std.num.clamp(g, 0, 255)
+    part = part * 256 + std.num.clamp(b, 0, 255)
+    part.to_u32()
+}
+
+priv fn hex_color(text: str) -> Option<u32> {
+    let d: Vec<i64> = []
+    for i in 0..text.len() {
+        let .Some(v) = hex_digit(text.byte(i)) else { return .None }
+        d.push(v)
+    }
+    let short = d.len() == 3 || d.len() == 4
+    if !short && d.len() != 6 && d.len() != 8 {
+        return .None
+    }
+    let part: Vec<i64> = []
+    let i: u64 = 0
+    while i < d.len() {
+        if short {
+            part.push(d[i] * 17)
+            i += 1
+        } else {
+            part.push(d[i] * 16 + d[i + 1])
+            i += 2
+        }
+    }
+    let alpha = if part.len() > 3 { part[3] } else { 255 }
+    .Some(rgba(part[0], part[1], part[2], alpha))
+}
+
+/// One channel of `hsl()`, 0 to 255. `h` in degrees, `s` and `l` in 0 to 1000.
+priv fn hue_part(n: i64, h: i64, s: i64, l: i64) -> i64 {
+    let k = (n * 1000 + h * 1000 / 30) % 12000
+    let a = s * std.num.min(l, 1000 - l) / 1000
+    let m = std.num.clamp(std.num.min(k - 3000, 9000 - k), -1000, 1000)
+    (l - a * m / 1000) * 255 / 1000
+}
+
+priv fn color_function(name: str, inside: str, current: u32) -> Option<u32> {
+    if name == "light-dark" {
+        let both = split_top(inside, ',')
+        return if both.len() == 2 { color(both[1], current) } else { .None }
+    }
+    let hsl = name.starts_with("hsl")
+    if !hsl && name != "rgb" && name != "rgba" {
+        return .None
+    }
+    let v: Vec<i64> = []
+    for word in split_top(inside.replace(",", " ").replace("/", " "), ' ') {
+        let at = At { i: 0 }
+        let .Some(n) = decimal(word, mut at) else { return .None }
+        // Percentages become a fraction of 255, or of 1 for alpha.
+        let percent = word.ends_with("%")
+        v.push(if percent && v.len() == 3 { n / 100 } else if percent && !hsl { n * 255 / 100 } else { n })
+    }
+    if v.len() < 3 {
+        return .None
+    }
+    let alpha = if v.len() > 3 { std.num.clamp(v[3], 0, 1000) * 255 / 1000 } else { 255 }
+    if !hsl {
+        return .Some(rgba(v[0] / 1000, v[1] / 1000, v[2] / 1000, alpha))
+    }
+    let h = ((v[0] / 1000) % 360 + 360) % 360
+    let s = std.num.clamp(v[1] / 100, 0, 1000)
+    let l = std.num.clamp(v[2] / 100, 0, 1000)
+    .Some(rgba(hue_part(0, h, s, l), hue_part(8, h, s, l), hue_part(4, h, s, l), alpha))
+}
+
+/// Parses a colour. `current` stands for `currentcolor`.
+pub fn color(text: str, current: u32) -> Option<u32> {
+    if text.is_empty() {
+        return .None
+    }
+    if text.starts_with("#") {
+        let digits: str = text[1..text.len()].clone()
+        return hex_color(digits)
+    }
+    let name = lower(text)
+    if name == "transparent" {
+        return .Some(0)
+    }
+    if name == "currentcolor" {
+        return .Some(current)
+    }
+    if name.ends_with(")") {
+        let open: u64 = 0
+        while open < name.len() && name.byte(open) != '(' {
+            open += 1
+        }
+        if open + 1 >= name.len() {
+            return .None
+        }
+        let function: str = name[0..open].clone()
+        let inside: str = name[(open + 1)..(name.len() - 1)].clone()
+        return color_function(function, inside, current)
+    }
+    let wanted = "$name:"
+    for pair in NAMES.split(" ") {
+        if pair.starts_with(wanted) {
+            let digits: str = pair[wanted.len()..pair.len()].clone()
+            return hex_color(digits)
+        }
+    }
+    .None
+}
+
+/// ASCII lower case.
+pub fn lower(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => text.clone() }
+}

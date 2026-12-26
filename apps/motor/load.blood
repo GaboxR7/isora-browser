@@ -1,0 +1,705 @@
+namespace motor
+
+/// Resolves `href` against the page address. Unsupported schemes give "".
+pub fn resolve(base: str, href: str) -> str {
+    if href.starts_with("http://") || href.starts_with("https://") {
+        return href.clone()
+    }
+    if href.is_empty() || href.starts_with("#") {
+        return ""
+    }
+    // Only the browser's own pages lead to each other, and use its icons.
+    if base.starts_with("blood:") && (href.starts_with("blood:") || href.starts_with("icono:")) {
+        return href.clone()
+    }
+    for i in 0..href.len() {
+        if href.byte(i) == '/' || href.byte(i) == '?' {
+            break
+        }
+        if href.byte(i) == ':' {
+            return ""
+        }
+    }
+    let .Some(u) = parse_url(base) else { return "" }
+    let scheme = if u.secure { "https" } else { "http" }
+    if href.starts_with("//") {
+        return "$scheme:$href"
+    }
+    let origin = "$scheme://${u.host}:${u.port}"
+    if href.starts_with("/") {
+        return "$origin$href"
+    }
+    let cut: u64 = 0
+    for i in 0..u.path.len() {
+        if u.path.byte(i) == '?' || u.path.byte(i) == '#' {
+            break
+        }
+        if u.path.byte(i) == '/' {
+            cut = i + 1
+        }
+    }
+    let dir: str = u.path[0..cut].clone()
+    "$origin$dir$href"
+}
+
+/// Everything a page needs besides its own HTML is limited, so that no page
+/// can use memory without bound.
+const MAX_SHEETS: u64 = 24
+const MAX_PICTURES: u64 = 100
+
+pub struct Picture {
+    pub url: str
+    /// Handle of a Windows bitmap.
+    pub bitmap: u64
+    pub w: i64
+    pub h: i64
+    pub natural_w: i64
+    pub natural_h: i64
+    pub opaque: bool
+}
+
+/// A page ready to be laid out.
+pub struct Loaded {
+    pub url: str
+    pub title: str
+    /// It could not be downloaded: Chromium may still do better.
+    pub failed: bool = false
+    pub page: page.Page
+    pub pictures: Vec<Picture>
+    /// Pictures still to be downloaded.
+    pub wanted: Vec<str>
+    /// The downloads of wanted under way, or 0.
+    pub fetch: u64
+    /// How many of them have not arrived yet.
+    pub waiting: u64
+    pub videos: Vec<Video>
+    /// Its scripts, or 0.
+    pub live: u64 = 0
+    /// Pictures asked for so far, and those to ask for after `wanted`.
+    pub tried: Vec<str> = []
+    pub next: Vec<str> = []
+    pub sheets: Sheets
+    /// Fonts of the page that have arrived.
+    pub fonts: Vec<Font> = []
+    /// Something that arrived has another size than was thought.
+    pub reshaped: bool = false
+}
+
+pub struct Font {
+    pub url: str
+    /// Its number in `font.rs`.
+    pub id: u64
+}
+
+/// The style sheets that were downloaded, by address.
+pub struct Sheets {
+    pub urls: Vec<str>
+    pub texts: Vec<str>
+}
+
+priv fn attr_size(doc: dom.Document, node: u64, name: str) -> i64 {
+    let text = doc.attr(node, name) ?? ""
+    (page.number(text.replace("px", "").trim()) ?? 0) / 1000
+}
+
+/// Starts downloading `urls` at the same time.
+priv fn fetch(session: u64, urls: Vec<str>, pictures: u32, window: u64) -> u64 needs { Bridge } {
+    let lines = ""
+    for i in 0..urls.len() {
+        if i > 0 {
+            lines.push("\n")
+        }
+        lines.push(urls[i])
+    }
+    Bridge.fetch(session, std.bytes.of_str(lines), lines.len(), pictures, window)
+}
+
+/// Copies the `size` bytes that just arrived into `buffer`.
+priv fn take(fetch: u64, size: u64, mut buffer: Vec<u8>) needs { Bridge } {
+    buffer.reserve(size)
+    while buffer.len() < size {
+        buffer.push(0)
+    }
+    Bridge.take(fetch, mut buffer.items.slice_mut(0, size), size)
+}
+
+/// Six digits for a colour.
+priv fn hex6(color: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let part: u32 = 0x100000
+    for _ in 0..6u64 {
+        let d = (color / part % 16).to_u64()
+        out.push(digits[d..(d + 1)])
+        part = std.num.max(part / 16, 1)
+    }
+    out
+}
+
+/// `@import "a.css"` with the whole address, as `@import url("…")`.
+priv fn whole_imports(text: str, base: str) -> str {
+    let out = ""
+    let first = true
+    for part in text.split("@import") {
+        let bare = part.trim_start()
+        if !first {
+            out.push("@import ")
+        }
+        let quote = if bare.starts_with("\"") { "\"" } else if bare.starts_with("'") { "'" } else { "" }
+        if first || quote.is_empty() {
+            out.push(if first { part } else { bare })
+            first = false
+            continue
+        }
+        let end: u64 = 1
+        while end < bare.len() && bare.byte(end) != quote.byte(0) {
+            end += 1
+        }
+        let href: str = bare[1..end].clone()
+        out.push("url(\"${resolve(base, href)}\")")
+        out.push(bare[std.num.min(end + 1, bare.len())..bare.len()])
+    }
+    out
+}
+
+/// A style sheet with the addresses of its pictures made whole: they are
+/// relative to the sheet, not to the page.
+priv fn whole_urls(text: str, base: str) -> str {
+    if !text.contains("url(") {
+        return if text.contains("@import") { whole_imports(text, base) } else { text.clone() }
+    }
+    let out = ""
+    let first = true
+    for part in text.split("url(") {
+        if first {
+            out.push(part)
+            first = false
+            continue
+        }
+        out.push("url(")
+        let bare = part.trim_start()
+        let quote = if bare.starts_with("\"") { "\"" } else if bare.starts_with("'") { "'" } else { "" }
+        let end = part.split(if quote.is_empty() { ")" } else { quote })
+        let i: u64 = 0
+        let href = ""
+        for piece in end {
+            if i == (if quote.is_empty() { 0u64 } else { 1u64 }) { href = piece.trim().clone() }
+            i += 1
+            if i > 1 { break }
+        }
+        let target = resolve(base, href)
+        if target.is_empty() || href.starts_with("data:") || href.starts_with("http") {
+            out.push(part)
+        } else {
+            out.push("$quote$target$quote")
+            let skip = quote.len() * 2 + href.len()
+            let lead = part.len() - bare.len()
+            // Only when nothing else surrounds the address.
+            if lead + skip <= part.len() && part[(lead + quote.len())..part.len()].starts_with(href) {
+                out.push(part[(lead + skip)..part.len()])
+            } else {
+                out.push(")")
+            }
+        }
+    }
+    if out.contains("@import") { whole_imports(out, base) } else { out }
+}
+
+/// Whether a `rel` names a style sheet that applies from the start.
+priv fn is_sheet(rel: str) -> bool {
+    let found = false
+    for word in rel.split(" ") {
+        if word == "alternate" {
+            return false
+        }
+        found = found || word == "stylesheet"
+    }
+    found
+}
+
+/// The style sheets at `urls`, "" for those that do not arrive in time.
+priv fn download(session: u64, urls: Vec<str>) -> Vec<str> needs { Bridge } {
+    let out: Vec<str> = []
+    for _ in 0..urls.len() {
+        out.push("")
+    }
+    if urls.is_empty() {
+        return out
+    }
+    let under_way = fetch(session, urls, 0, 0)
+    loop {
+        // A style that takes longer is left out.
+        let got = Bridge.fetched(under_way, 3000)
+        if got == 0 {
+            break
+        }
+        let size = got % 4294967296
+        if size > 0 {
+            let data: Vec<u8> = []
+            take(under_way, size, mut data)
+            let which = got / 4294967296 - 1
+            out[which] = whole_urls(decoded(data), urls[which])
+        }
+    }
+    Bridge.end_fetch(under_way)
+    out
+}
+
+/// A style sheet with those that it imports in front, instead of its `@import`
+/// rules.
+priv fn with_imports(session: u64, text: str, mut kept: Sheets, depth: u64) -> str needs { Bridge } {
+    if depth > 3 || !text.contains("@import") {
+        return text.clone()
+    }
+    let urls: Vec<str> = []
+    let i: u64 = 0
+    let n = text.len()
+    let after: u64 = 0
+    while i < n {
+        let c = text.byte(i)
+        if c <= 32 {
+            i += 1
+        } else if c == '/' && i + 1 < n && text.byte(i + 1) == '*' {
+            i += 2
+            while i + 1 < n && !(text.byte(i) == '*' && text.byte(i + 1) == '/') {
+                i += 1
+            }
+            i += 2
+        } else if c == '@' && (text[i..n].starts_with("@import") || text[i..n].starts_with("@charset") || text[i..n].starts_with("@layer")) {
+            let quote: u8 = 0
+            let depth: u64 = 0
+            let end = i
+            while end < n {
+                let e = text.byte(end)
+                if quote != 0 {
+                    if e == quote { quote = 0 }
+                } else if e == '"' || e == '\'' {
+                    quote = e
+                } else if e == '(' {
+                    depth += 1
+                } else if e == ')' && depth > 0 {
+                    depth -= 1
+                } else if (e == ';' || e == '{') && depth == 0 {
+                    break
+                }
+                end += 1
+            }
+            // A layer with its rules is no longer the start.
+            if end >= n || text.byte(end) == '{' {
+                break
+            }
+            if text[i..n].starts_with("@import") {
+                let words = page.split_top(text[(i + 7)..end], ' ')
+                let target = if words.is_empty() { "" } else { words[0].replace("url(", "").replace(")", "").replace("\"", "").replace("'", "") }
+                let media = ""
+                for k in 1..std.num.max(words.len(), 1) {
+                    if !words[k].starts_with("layer") && !words[k].starts_with("supports(") {
+                        media.push(words[k])
+                        media.push(" ")
+                    }
+                }
+                if !target.is_empty() && urls.len() < 12 && (media.trim().is_empty() || css.media_applies(media.trim(), 1200)) {
+                    urls.push(target)
+                }
+            }
+            i = end + 1
+            after = i
+        } else {
+            break
+        }
+    }
+    let out = ""
+    let missing: Vec<str> = []
+    for url in urls {
+        let known = false
+        for k in kept.urls {
+            known = known || k == url
+        }
+        if !known { missing.push(url.clone()) }
+    }
+    let texts = download(session, missing)
+    for k in 0..missing.len() {
+        let whole = with_imports(session, texts[k], mut kept, depth + 1)
+        kept.urls.push(missing[k].clone())
+        kept.texts.push(whole)
+    }
+    for url in urls {
+        for k in 0..kept.urls.len() {
+            if kept.urls[k] == url {
+                out.push(kept.texts[k])
+                out.push("\n")
+                break
+            }
+        }
+    }
+    out.push(text[after..n])
+    out
+}
+
+/// The text of the page's style sheets, in document order.
+priv fn sheets(session: u64, doc: dom.Document, url: str, mut kept: Sheets) -> Vec<str> needs { Bridge } {
+    let out: Vec<str> = []
+    // Sheets on their way, with their place in `out`.
+    let sent: Vec<str> = []
+    let place: Vec<u64> = []
+    let at = doc.next_in_tree(0, 0)
+    while at != dom.NONE {
+        if doc.nodes[at].kind is .Element && out.len() < MAX_SHEETS {
+            let name = doc.name_of(at)
+            let media = doc.attr(at, "media") ?? ""
+            let wanted = media.is_empty() || css.media_applies(media, 1200)
+            if name == "style" && wanted {
+                out.push(with_imports(session, whole_urls(doc.text_content(at), url), mut kept, 0))
+            } else if name == "link" && wanted && is_sheet(page.lower(doc.attr(at, "rel") ?? "")) {
+                let target = resolve(url, doc.attr(at, "href") ?? "")
+                let known = false
+                for i in 0..kept.urls.len() {
+                    if !known && kept.urls[i] == target {
+                        out.push(kept.texts[i].clone())
+                        known = true
+                    }
+                }
+                if !target.is_empty() && !known {
+                    sent.push(target)
+                    place.push(out.len())
+                    out.push("")
+                }
+            }
+        }
+        at = doc.next_in_tree(0, at)
+    }
+    if sent.is_empty() {
+        return out
+    }
+    let texts = download(session, sent)
+    for i in 0..sent.len() {
+        out[place[i]] = with_imports(session, texts[i], mut kept, 0)
+    }
+    // One that did not arrive is not asked for again.
+    for i in 0..sent.len() {
+        kept.urls.push(sent[i].clone())
+        kept.texts.push(out[place[i]].clone())
+    }
+    out
+}
+
+/// Text in UTF-8 or, failing that, in Latin-1.
+priv fn decoded(data: Vec<u8>) -> str {
+    decoded_from(data, 0)
+}
+
+priv fn decoded_from(data: Vec<u8>, start: u64) -> str {
+    let bytes = std.bytes.Bytes.with_capacity(data.len())
+    for i in start..data.len() {
+        bytes.push_byte(data[i])
+    }
+    try { bytes.to_str()? } catch { std.Malformed { .. } => from_latin1(bytes.view_of()) }
+}
+
+priv fn little(data: Vec<u8>, at: u64) -> i64 {
+    data[at].to_i64() + data[at + 1].to_i64() * 256 + data[at + 2].to_i64() * 65536 + data[at + 3].to_i64() * 16777216
+}
+
+/// Makes a Windows bitmap of a decoded picture.
+priv fn picture(buffer: Vec<u8>, size: u64, url: str) -> Option<Picture> needs { Gdi } {
+    if size < 24 {
+        return .None
+    }
+    let w = little(buffer, 0)
+    let h = little(buffer, 4)
+    let bitmap = bitmap_of(buffer.items.slice(20, size), w, h)
+    if bitmap == 0 {
+        return .None
+    }
+    .Some(Picture { url: url.clone(), bitmap: bitmap, w: w, h: h, natural_w: little(buffer, 8), natural_h: little(buffer, 12), opaque: little(buffer, 16) == 1 })
+}
+
+/// The address of the picture of an `img` or `video`, or "".
+pub fn picture_url(doc: dom.Document, node: u64, base: str) -> str {
+    if doc.name_of(node) == "video" {
+        return resolve(base, (doc.attr(node, "poster") ?? "").trim())
+    }
+    let source = doc.attr(node, "src") ?? ""
+    if source.is_empty() || source.starts_with("data:") {
+        source = doc.attr(node, "data-src") ?? ""
+    }
+    resolve(base, source.trim())
+}
+
+priv fn drawing_side(text: str) -> page.Len {
+    let value: str = if page.number(text) is .Some(_) { "${text}px" } else { text.clone() }
+    page.length(value, page.Units { em: 16, root: 16, vw: 1200, vh: 700 }) ?? page.ZERO
+}
+
+/// Size of a drawing: its own, or that of its `viewBox`.
+priv fn drawing_size(doc: dom.Document, node: u64) -> page.Media {
+    let w = drawing_side(doc.attr(node, "width") ?? "")
+    let h = drawing_side(doc.attr(node, "height") ?? "")
+    let bw: i64 = 0
+    let bh: i64 = 0
+    let i: u64 = 0
+    for part in (doc.attr(node, "viewBox") ?? doc.attr(node, "viewbox") ?? "").replace(",", " ").split(" ") {
+        if !part.is_empty() {
+            if i == 2 { bw = (page.number(part) ?? 0) }
+            if i == 3 { bh = (page.number(part) ?? 0) }
+            i += 1
+        }
+    }
+    let pw = w.px
+    let ph = h.px
+    if pw <= 0 && ph > 0 && bh > 0 { pw = ph * bw / bh }
+    if ph <= 0 && pw > 0 && bw > 0 { ph = pw * bh / bw }
+    if pw <= 0 { pw = if bw > 0 { bw / 1000 } else { 300 } }
+    if ph <= 0 { ph = if bh > 0 { bh / 1000 } else { 150 } }
+    page.Media { node: node, w: pw, h: ph }
+}
+
+/// The address of the picture behind an element, or "".
+pub fn back_url(p: page.Page, node: u64, base: str) -> str {
+    let image = p.styles[node].layer.image
+    if image == 0 {
+        return ""
+    }
+    let url = p.doc.names[image].clone()
+    let whole = if url.starts_with("data:") || url.starts_with("svg:") { url } else { resolve(base, url) }
+    let s = p.styles[node]
+    if s.mask.image == 0 || whole.is_empty() { whole } else { "mask:${hex6(s.tint)}:$whole" }
+}
+
+/// Gives every picture a place and lists the addresses to download, each once.
+priv fn find_pictures(mut p: page.Page, url: str) -> Vec<str> {
+    let wanted: Vec<str> = []
+    let at = p.doc.next_in_tree(0, 0)
+    while at != dom.NONE {
+        let name = if p.doc.nodes[at].kind is .Element { p.doc.name_of(at) } else { "" }
+        if (name == "img" || name == "video") && !(p.styles[at].display is .None) {
+            if name == "img" {
+                p.media.push(page.Media { node: at, w: attr_size(p.doc, at, "width"), h: attr_size(p.doc, at, "height") })
+            }
+            let target = picture_url(p.doc, at, url)
+            let known = target.is_empty() || wanted.len() >= MAX_PICTURES
+            for t in wanted {
+                known = known || t == target
+            }
+            if !known {
+                wanted.push(target)
+            }
+        }
+        if !name.is_empty() && !(p.styles[at].display is .None) {
+            if name == "svg" {
+                let markup = p.doc.attr(at, "isora-svg") ?? ""
+                let s = p.styles[at]
+                let fill = if s.fill == 0 { "" } else if s.fill == 1 { "none" } else { hex6(s.fill) }
+                p.media.push(drawing_size(p.doc, at))
+                // One as wide as its box needs more detail than its own size.
+                if s.width.pct > 0 && markup.starts_with("<svg") {
+                    markup = "<svg isora-wide=\"1\"${markup[4..markup.len()]}"
+                }
+                // Its `filter` and `opacity` are drawn with it.
+                let how = if s.filter == 0 { "" } else { p.doc.names[s.filter].clone() }
+                if how.contains("url(") || how.contains("\"") || how.contains("<") || how.contains("var(") { how = "" }
+                if (!how.is_empty() || s.opacity < 1000) && markup.starts_with("<svg") && markup.ends_with("</svg>") {
+                    let head: u64 = 0
+                    while head < markup.len() && markup.byte(head) != '>' {
+                        head += 1
+                    }
+                    let with = if how.is_empty() { "" } else { " filter=\"$how\"" }
+                    let part = "${1000 + std.num.max(s.opacity, 0)}"
+                    let strong = if s.opacity >= 1000 { "" } else { " opacity=\"0.${part[1..4]}\"" }
+                    markup = "${markup[0..head + 1]}<g$with$strong>${markup[head + 1..markup.len() - 6]}</g></svg>"
+                }
+                p.styles[at].layer.image = if markup.is_empty() { 0 } else { p.doc.intern("svg:${hex6(s.color)}:$fill:$markup") }
+            }
+            let back = back_url(p, at, url)
+            let known = back.is_empty() || wanted.len() >= MAX_PICTURES
+            for t in wanted {
+                known = known || t == back
+            }
+            if !known {
+                wanted.push(back)
+            }
+        }
+        at = p.doc.next_in_tree(0, at)
+    }
+    wanted
+}
+
+/// Most fonts that a page can bring.
+const MAX_FONTS: u64 = 12
+
+/// The fonts that the page uses, as addresses to download.
+priv fn find_fonts(p: page.Page, url: str) -> Vec<str> {
+    let wanted: Vec<str> = []
+    let used = page.used_faces(p)
+    for i in 0..used.len() {
+        let target = "font:${resolve(url, p.faces[i].url)}"
+        let known = !used[i] || wanted.len() >= MAX_FONTS
+        for t in wanted {
+            known = known || t == target
+        }
+        if !known {
+            wanted.push(target)
+        }
+    }
+    wanted
+}
+
+/// Writes the page with the fonts that have arrived.
+priv fn dress(mut l: Loaded) {
+    let ids: Vec<u64> = []
+    for f in l.page.faces {
+        let id: u64 = 0
+        let target = "font:${resolve(l.url, f.url)}"
+        for have in l.fonts {
+            if have.url == target { id = have.id }
+        }
+        ids.push(id)
+    }
+    page.use_fonts(mut l.page, ids)
+}
+
+/// Gives the places of a picture its real size. Returns whether it was another.
+priv fn measure(mut p: page.Page, url: str, new: Picture) -> bool {
+    let changed = false
+    for k in 0..p.media.len() {
+        let node = p.media[k].node
+        if p.doc.name_of(node) == "img" && picture_url(p.doc, node, url) == new.url {
+            changed = changed || p.media[k].w != new.natural_w || p.media[k].h != new.natural_h
+            p.media[k].w = new.natural_w
+            p.media[k].h = new.natural_h
+        }
+    }
+    changed
+}
+
+/// Takes the pictures that have arrived. Returns whether there are new ones: the
+/// page has to be drawn again, and also laid out if it is `reshaped`. Without a `window` to wake, it
+/// waits for all of them.
+pub fn more_pictures(session: u64, mut l: Loaded, window: u64) -> bool needs { Bridge, Gdi } {
+    if l.fetch == 0 {
+        l.fetch = fetch(session, l.wanted, 1, window)
+        l.waiting = l.wanted.len()
+        for w in l.wanted {
+            l.tried.push(w.clone())
+        }
+    }
+    let changed = false
+    let buffer: Vec<u8> = []
+    while l.waiting > 0 {
+        let got = Bridge.fetched(l.fetch, if window == 0 { 0xFFFFFFFF } else { 0 })
+        if got == 0 {
+            // None is ready. Without a window there will be no more.
+            if window == 0 { l.waiting = 0 }
+            break
+        }
+        l.waiting -= 1
+        let size = got % 4294967296
+        if size == 0 {
+            continue
+        }
+        take(l.fetch, size, mut buffer)
+        let from: str = l.wanted[got / 4294967296 - 1].clone()
+        if from.starts_with("font:") {
+            let id = Bridge.font_open(buffer.items.slice(0, size), size)
+            if id != 0 {
+                l.fonts.push(Font { url: from, id: id })
+                dress(mut l)
+                l.reshaped = true
+                changed = true
+            }
+            continue
+        }
+        if picture(buffer, size, l.wanted[got / 4294967296 - 1]) is .Some(new) {
+            if measure(mut l.page, l.url, new) {
+                l.reshaped = true
+            }
+            l.pictures.push(new.clone())
+            changed = true
+        }
+    }
+    if l.waiting == 0 {
+        Bridge.end_fetch(l.fetch)
+        l.fetch = 0
+        l.wanted = l.next.clone()
+        l.next.clear()
+    }
+    changed
+}
+/// Frees what Windows holds for a page.
+pub fn unload(mut l: Loaded) needs { Bridge, Gdi, Player } {
+    if l.live != 0 {
+        Bridge.live_close(l.live)
+        l.live = 0
+    }
+    if l.fetch != 0 {
+        Bridge.end_fetch(l.fetch)
+        l.fetch = 0
+    }
+    for p in l.pictures {
+        let _ = Gdi.delete(p.bitmap)
+    }
+    for v in l.videos {
+        if v.handle != 0 {
+            Player.close(v.handle)
+        }
+    }
+    for f in l.fonts {
+        Bridge.font_close(f.id)
+    }
+    l.fonts.clear()
+    l.pictures.clear()
+    l.videos.clear()
+    l.wanted.clear()
+}
+
+/// The source of the pages that do not come from the network.
+priv fn own_page(url: str) -> str needs { Bridge } {
+    if url == COVERED {
+        return "<body style='background:#0a0a0b'>"
+    }
+    if url.starts_with("blood:") {
+        let made = made_page(url[6..url.len()].clone())
+        if made.is_empty() {
+            return said_page("<title>‹No existe›</title><body style='background:#0a0a0b;color:#e3e3e3;font:16px \"Segoe UI\";margin:150px auto;text-align:center'>‹Isora no tiene esa página›")
+        }
+        return made
+    }
+    if video_site(url) {
+        // Only seen if the page that goes on top could not be opened.
+        return said_page("<title>‹No se pudo abrir›</title><style>body{background:#0a0a0b;color:#f5f0ec;font:16px 'Segoe UI';margin:150px auto;width:560px;text-align:center}div{background:#151517;border:1px solid #242427;border-radius:12px;padding:34px 40px 30px}h2{font-size:24px;margin:0 0 14px}p{color:#aba5a1;margin:0 0 12px;line-height:24px}</style><div><h2>‹No se pudo abrir este sitio›</h2><p>‹Necesita WebView2, un componente gratuito de Microsoft que suele venir con Windows 11.›</p><p>‹Si tienes abierta otra ventana de una versión anterior, ciérrala y vuelve a intentarlo.›</p>")
+    }
+    if video_file(url) {
+        return "<title>Video</title><style>body{background:#000;margin:20px;text-align:center}video{width:1100px;max-width:100%}</style><video src='${url.replace("'", "%27")}'></video>"
+    }
+    ""
+}
+
+/// Downloads a page with its styles. Pictures come later, with `more_pictures`.
+pub fn load(session: u64, url: str, width: i64) -> Loaded needs { WinHttp, Bridge } {
+    let source = own_page(url)
+    let lost = false
+    if source.is_empty() {
+        let reply = receive_text(start(session, url))
+        lost = !reply.ok || reply.refused
+        source = if reply.ok { reply.body.clone() } else { said_page("<title>‹No se pudo abrir›</title><style>body{background:#0a0a0b;color:#f5f0ec;font:16px 'Segoe UI';margin:150px auto;width:560px;text-align:center}div{background:#151517;border:1px solid #242427;border-radius:12px;padding:34px 40px 30px}h2{font-size:24px;margin:0 0 14px}p{color:#aba5a1;margin:0 0 12px;line-height:24px}</style><div><h2>‹No se pudo abrir la página›</h2><p>‹${reply.body}›") }
+    }
+    load_from(session, url, source, lost, width)
+}
+
+/// The same with a page that has been downloaded.
+priv fn load_from(session: u64, url: str, source: str, lost: bool, width: i64) -> Loaded needs { Bridge } {
+    let doc = parse_page(source)
+    let title = ""
+    if doc.query(0, "title") is .Some(t) {
+        title = doc.text_content(t).trim().clone()
+    }
+    let kept = Sheets { urls: [], texts: [] }
+    let styles = sheets(session, doc, url, mut kept)
+    let p = page.prepare(move doc, styles, width)
+    let wanted = find_fonts(p, url)
+    for w in find_pictures(mut p, url) {
+        wanted.push(w.clone())
+    }
+    let videos = find_videos(mut p, url)
+    Loaded { url: url.clone(), title: title, failed: lost, page: p, pictures: [], wanted: wanted, fetch: 0, waiting: 0, videos: videos, sheets: kept }
+}

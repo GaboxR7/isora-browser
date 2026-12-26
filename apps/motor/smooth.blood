@@ -1,0 +1,279 @@
+namespace motor
+
+// What GDI cannot draw well on its own: smooth corners, shadows, fades,
+// gradients and turned boxes. Places come in the units of the device context
+// and are drawn in real pixels; how strong each pixel is comes from
+// `engine/page` (`cover.blood` and `gradient_color.blood`).
+
+/// A place in real pixels, empty if there is nothing to draw, and what
+/// `Gdi.restore` needs to go back.
+priv struct Area {
+    x: i64
+    y: i64
+    w: i64
+    h: i64
+    state: i32
+}
+
+/// Four numbers, two points, in real pixels.
+priv fn real(dc: u64, mut ends: Vec<i32>) -> bool needs { Gdi } {
+    let n = ends.len()
+    Gdi.to_pixels(dc, mut ends.items.slice_mut(0, n), (n / 2).to_i32()) != 0
+}
+
+/// What of `dc` is seen, in real pixels.
+priv fn seen(dc: u64) -> Vec<i32> needs { Gdi } {
+    let box: Vec<i32> = [0, 0, 0, 0]
+    let _ = Gdi.seen(dc, mut box.items.slice_mut(0, 4))
+    let _ = real(dc, mut box)
+    box
+}
+
+/// Goes on in real pixels until `Gdi.restore`.
+priv fn enter(dc: u64, x: i32, y: i32, w: i32, h: i32) -> Area needs { Gdi } {
+    let p: Vec<i32> = [x, y, x + w, y + h]
+    let _ = real(dc, mut p)
+    let a = Area { x: p[0].to_i64(), y: p[1].to_i64(), w: (p[2] - p[0]).to_i64(), h: (p[3] - p[1]).to_i64(), state: Gdi.save(dc) }
+    let _ = Gdi.map_mode(dc, 1)
+    if a.w <= 0 || a.h <= 0 || a.w >= 16384 || a.h >= 16384 {
+        a.w = 0
+    }
+    a
+}
+
+/// Blends a tile whose pixels, premultiplied, come from `pixel`.
+priv fn tile(dc: u64, x: i64, y: i64, w: i64, h: i64, pixel: (i64, i64) -> u32) needs { Gdi } {
+    let pixels: Vec<u32> = []
+    pixels.reserve((w * h).to_u64())
+    for py in 0..h {
+        for px in 0..w {
+            pixels.push(pixel(px, py))
+        }
+    }
+    let made = canvas(w, h)
+    if made == 0 {
+        return
+    }
+    let source = Gdi.create_dc(0)
+    let _ = Gdi.set_pixels(source, made, 0, h.to_u32(), pixels, info(w, h), 0)
+    let old = Gdi.select(source, made)
+    let _ = Gdi.blend(dc, x.to_i32(), y.to_i32(), w.to_i32(), h.to_i32(), source, 0, 0, w.to_i32(), h.to_i32(), 0x01FF0000)
+    let _ = Gdi.select(source, old)
+    let _ = Gdi.delete_dc(source)
+    let _ = Gdi.delete(made)
+}
+
+priv fn plain(dc: u64, a: Area, x0: i64, y0: i64, x1: i64, y1: i64) needs { Gdi } {
+    if x1 > x0 && y1 > y0 {
+        let _ = Gdi.fill_box(dc, [(a.x + x0).to_i32(), (a.y + y0).to_i32(), (a.x + x1).to_i32(), (a.y + y1).to_i32()], Gdi.stock(18))
+    }
+}
+
+/// The radius of a box of `w` by `h`, never more than half of it.
+priv fn fitting(r: i64, scale: f32, w: i64, h: i64) -> f32 {
+    std.f32.max(std.f32.min(std.f32.min(r.to_f32() * scale, w.to_f32() / 2.0), h.to_f32() / 2.0), 0.0)
+}
+
+priv fn strength(px: i64, py: i64, a: Area, r: f32, square: i64, edge: i64) -> f32 {
+    let r = if square & page.quarter_of(px, py, a.w, a.h) != 0 { 0.0 } else { r }
+    let all = page.cover(px, py, a.w, a.h, r, 0.0)
+    if edge > 0 { all - page.cover(px, py, a.w, a.h, r, edge.to_f32()) } else { all }
+}
+
+/// A rounded box, or only its outline if `edge` is not 0. Above the 16 bits of
+/// `radius` go the corners that are not round, as `page.quarter_of` counts them.
+priv fn draw_shape(dc: u64, color: u32, x: i32, y: i32, w: i32, h: i32, radius: i64, edge: i32) needs { Gdi } {
+    let a = enter(dc, x, y, w, h)
+    if a.w > 0 {
+        let scale = a.w.to_f32() / w.to_f32()
+        let square = radius >> 16
+        let r = fitting(radius & 0xFFFF, scale, a.w, a.h)
+        let e: i64 = if edge > 0 { std.f32.max(std.f32.round(edge.to_f32() * scale), 1.0).to_i64() } else { 0 }
+        if color < 0xFF000000 {
+            tile(dc, a.x, a.y, a.w, a.h, { px, py => page.faded(color, strength(px, py, a, r, square, e)) })
+        } else {
+            // Only the corners need care; the rest is plain.
+            let c = std.num.min(std.num.min(std.num.max(std.f32.ceil(r).to_i64(), e), a.w / 2), a.h / 2)
+            if c > 0 {
+                for i in 0..4i64 {
+                    let cx = if i % 2 == 0 { 0 } else { a.w - c }
+                    let cy = if i < 2 { 0 } else { a.h - c }
+                    tile(dc, a.x + cx, a.y + cy, c, c, { px, py => page.faded(color, strength(cx + px, cy + py, a, r, square, e)) })
+                }
+            }
+            let _ = Gdi.brush_color(dc, native(color))
+            if e > 0 {
+                plain(dc, a, c, 0, a.w - c, e)
+                plain(dc, a, c, a.h - e, a.w - c, a.h)
+                plain(dc, a, 0, c, e, a.h - c)
+                plain(dc, a, a.w - e, c, a.w, a.h - c)
+            } else {
+                plain(dc, a, c, 0, a.w - c, c)
+                plain(dc, a, 0, c, a.w, a.h - c)
+                plain(dc, a, c, a.h - c, a.w - c, a.h)
+            }
+        }
+    }
+    let _ = Gdi.restore(dc, a.state)
+}
+
+/// From nothing on the left to `color` on the right.
+pub fn draw_fade(dc: u64, color: u32, x: i32, y: i32, w: i32, h: i32) needs { Gdi } {
+    let a = enter(dc, x, y, w, h)
+    if a.w > 0 {
+        tile(dc, a.x, a.y, a.w, a.h, { px, py => page.faded(color, (px + 1).to_f32() / a.w.to_f32()) })
+    }
+    let _ = Gdi.restore(dc, a.state)
+}
+
+/// The shadow that the box `s` casts around `hole`, the box that has it, where
+/// nothing is drawn. The blur is a normal distribution of half its length, as
+/// in Chromium (`BlurAsSigma`).
+priv fn draw_shadow(dc: u64, color: u32, s: page.Rect, hole: page.Rect, radius: i64, hole_radius: i64, blur: i64) needs { Gdi } {
+    let wide = (blur * 3 + 1) / 2
+    let w = s.x1 - s.x0 + wide * 2
+    let a = enter(dc, point(s.x0 - wide), point(s.y0 - wide), point(w), point(s.y1 - s.y0 + wide * 2))
+    if a.w > 0 {
+        let scale = a.w.to_f32() / w.to_f32()
+        let hx0 = std.f32.round((hole.x0 - s.x0 + wide).to_f32() * scale).to_i64()
+        let hy0 = std.f32.round((hole.y0 - s.y0 + wide).to_f32() * scale).to_i64()
+        let hx1 = std.f32.round((hole.x1 - s.x0 + wide).to_f32() * scale).to_i64()
+        let hy1 = std.f32.round((hole.y1 - s.y0 + wide).to_f32() * scale).to_i64()
+        let out = std.f32.round(wide.to_f32() * scale).to_i64()
+        let bw = a.w - out * 2
+        let bh = a.h - out * 2
+        if bw > 0 && bh > 0 {
+            let r = std.f32.min(std.f32.min(radius.to_f32() * scale, bw.to_f32() / 2.0), bh.to_f32() / 2.0)
+            let need = out * 2 + std.f32.ceil(r).to_i64() + 2
+            let qw = std.num.min(need, (a.w + 1) / 2)
+            let qh = std.num.min(need, (a.h + 1) / 2)
+            let parts = page.blurred(bw, bh, r, std.f32.max(blur.to_f32() * scale / 2.0, 0.01), out, qw, qh)
+            let hr = std.f32.round(hole_radius.to_f32() * scale).to_i64()
+            if hr > 0 {
+                let gap = Gdi.round_region((a.x + hx0).to_i32(), (a.y + hy0).to_i32(), (a.x + hx1 + 1).to_i32(), (a.y + hy1 + 1).to_i32(), (hr * 2).to_i32(), (hr * 2).to_i32())
+                let _ = Gdi.clip_region(dc, gap, 4)
+                let _ = Gdi.delete(gap)
+            } else {
+                let _ = Gdi.clip_out(dc, (a.x + hx0).to_i32(), (a.y + hy0).to_i32(), (a.x + hx1).to_i32(), (a.y + hy1).to_i32())
+            }
+            // What is left around the hole, whose corners may be round.
+            let inset = (hr + 2) / 3
+            let x0 = std.num.clamp(hx0 + inset, 0, a.w)
+            let y0 = std.num.clamp(hy0 + inset, 0, a.h)
+            let x1 = std.num.max(std.num.clamp(hx1 - inset, 0, a.w), x0)
+            let y1 = std.num.max(std.num.clamp(hy1 - inset, 0, a.h), y0)
+            for b in [page.Rect { x0: 0, y0: 0, x1: a.w, y1: y0 }, page.Rect { x0: 0, y0: y1, x1: a.w, y1: a.h }, page.Rect { x0: 0, y0: y0, x1: x0, y1: y1 }, page.Rect { x0: x1, y0: y0, x1: a.w, y1: y1 }] {
+                if b.x1 > b.x0 && b.y1 > b.y0 {
+                    tile(dc, a.x + b.x0, a.y + b.y0, b.x1 - b.x0, b.y1 - b.y0, { px, py =>
+                        let x = b.x0 + px
+                        let y = b.y0 + py
+                        let kx = std.num.min(std.num.min(x, a.w - 1 - x), qw - 1)
+                        let ky = std.num.min(std.num.min(y, a.h - 1 - y), qh - 1)
+                        page.faded(color, parts[(ky * qw + kx).to_u64()])
+                    })
+                }
+            }
+        }
+    }
+    let _ = Gdi.restore(dc, a.state)
+}
+
+/// Paints the gradients of a box, one in each line of `text`, the last ones
+/// first. The corners of `radius` are as in `draw_shape`.
+priv fn draw_gradients(dc: u64, text: str, x: i32, y: i32, w: i32, h: i32, radius: i64) needs { Gdi } {
+    let p: Vec<i32> = [x, y, x + w, y + h]
+    if w <= 0 || h <= 0 || !real(dc, mut p) {
+        return
+    }
+    let ends = seen(dc)
+    let left = p[0].to_i64()
+    let top = p[1].to_i64()
+    let whole = Area { x: left, y: top, w: p[2].to_i64() - left, h: p[3].to_i64() - top, state: 0 }
+    let x0 = std.num.max(p[0], ends[0]).to_i64()
+    let y0 = std.num.max(p[1], ends[1]).to_i64()
+    let x1 = std.num.min(p[2], ends[2]).to_i64()
+    let y1 = std.num.min(p[3], ends[3]).to_i64()
+    if x1 <= x0 || y1 <= y0 || x1 - x0 > 16384 || y1 - y0 > 16384 {
+        return
+    }
+    let scale = whole.w.to_f32() / w.to_f32()
+    let list: Vec<page.Gradient> = []
+    for line in text.split("\n") {
+        if page.read_gradient(line, whole.w.to_f32(), whole.h.to_f32(), scale) is .Some(g) {
+            list.push(g)
+        }
+    }
+    if list.is_empty() {
+        return
+    }
+    list.reverse()
+    let square = radius >> 16
+    let r = fitting(radius & 0xFFFF, scale, whole.w, whole.h)
+    let state = Gdi.save(dc)
+    let _ = Gdi.map_mode(dc, 1)
+    tile(dc, x0, y0, x1 - x0, y1 - y0, { px, py =>
+        let bx = px + x0 - left
+        let by = py + y0 - top
+        let out = page.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+        for g in list {
+            let c = page.gradient_at(g, bx.to_f32() + 0.5, by.to_f32() + 0.5)
+            let rest = 1.0 - c.a
+            out = page.Rgba { r: c.r + out.r * rest, g: c.g + out.g * rest, b: c.b + out.b * rest, a: c.a + out.a * rest }
+        }
+        let part: f32 = if r > 0.0 { if square & page.quarter_of(bx, by, whole.w, whole.h) == 0 { page.cover(bx, by, whole.w, whole.h, r, 0.0) } else { 1.0 } } else { 1.0 }
+        ((out.a * part * 255.0 + 0.5).to_u32() << 24) | ((out.r * part * 255.0 + 0.5).to_u32() << 16) | ((out.g * part * 255.0 + 0.5).to_u32() << 8) | (out.b * part * 255.0 + 0.5).to_u32()
+    })
+    let _ = Gdi.restore(dc, state)
+}
+
+/// Fills a box that has been turned, with smooth sides. `corners` has its eight
+/// numbers.
+priv fn draw_quad(dc: u64, color: u32, mut corners: Vec<i32>) needs { Gdi } {
+    if !real(dc, mut corners) {
+        return
+    }
+    let ends = seen(dc)
+    let shape: Vec<page.Dot> = []
+    let x0 = corners[0]
+    let y0 = corners[1]
+    let x1 = x0
+    let y1 = y0
+    for i in 0..4u64 {
+        let x = corners[2 * i]
+        let y = corners[2 * i + 1]
+        shape.push(page.Dot { x: x.to_f32(), y: y.to_f32() })
+        x0 = std.num.min(x0, x)
+        y0 = std.num.min(y0, y)
+        x1 = std.num.max(x1, x)
+        y1 = std.num.max(y1, y)
+    }
+    let left = std.num.max(x0, ends[0]).to_i64()
+    let top = std.num.max(y0, ends[1]).to_i64()
+    let w = std.num.min(x1, ends[2]).to_i64() + 1 - left
+    let h = std.num.min(y1, ends[3]).to_i64() + 1 - top
+    if w <= 0 || h <= 0 || w > 16384 || h > 16384 {
+        return
+    }
+    let state = Gdi.save(dc)
+    let _ = Gdi.map_mode(dc, 1)
+    tile(dc, left, top, w, h, { px, py => page.faded(color, page.inside(shape, (left + px).to_f32() + 0.5, (top + py).to_f32() + 0.5)) })
+    let _ = Gdi.restore(dc, state)
+}
+
+/// Turns all that is drawn later around the point `ox`, `oy`, until
+/// `turn_back`. The matrix comes in millionths and what it moves in thousandths.
+priv fn turn(dc: u64, m: page.Matrix, ox: i64, oy: i64) needs { Gdi } {
+    let a = m.a.to_f32() / 1000000.0
+    let b = m.b.to_f32() / 1000000.0
+    let c = m.c.to_f32() / 1000000.0
+    let d = m.d.to_f32() / 1000000.0
+    let x = ox.to_f32()
+    let y = oy.to_f32()
+    let _ = Gdi.graphics(dc, 2)
+    let _ = Gdi.turn_to(dc, [a, b, c, d, x + m.e.to_f32() / 1000.0 - a * x - c * y, y + m.f.to_f32() / 1000.0 - b * x - d * y])
+}
+
+priv fn turn_back(dc: u64) needs { Gdi } {
+    let _ = Gdi.turn_by(dc, 0, 1)
+    let _ = Gdi.graphics(dc, 1)
+}

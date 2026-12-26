@@ -1,0 +1,275 @@
+// Translated from Chromium:
+// third_party/blink/renderer/platform/fonts/font_selection_algorithm.cc
+// (StyleDistance, WeightDistance and IsBetterMatchForRequest; widths of
+// letters are not looked at). Copyright 2017 Apple Inc. BSD licence, in
+// LICENSE.chromium.
+
+namespace page
+
+const ITALIC: i64 = 20
+const LOWER_WEIGHT: i64 = 400
+const UPPER_WEIGHT: i64 = 500
+
+/// A font that a page brings with `@font-face`.
+pub struct Face {
+    /// In lower case.
+    pub family: str
+    pub weight: Range
+    pub slope: Range
+    pub url: str
+}
+
+/// Weights and slopes that the faces of a family have among all.
+@derive(Copy)
+priv struct Bounds {
+    weight: Range
+    slope: Range
+}
+
+priv fn style_distance(has: Range, want: i64, bounds: Bounds) -> i64 {
+    if has.least <= want && want <= has.most {
+        return 0
+    }
+    if want >= ITALIC {
+        if has.least > want {
+            return has.least - want
+        }
+        return std.num.max(want, bounds.slope.most) - has.most
+    }
+    // Only upright letters and italics are asked for, never slopes below 0.
+    if has.most >= 0 && has.most < want {
+        return want - has.most
+    }
+    if has.least > want {
+        return has.least
+    }
+    std.num.max(want, bounds.slope.most) - has.most
+}
+
+priv fn weight_distance(has: Range, want: i64, bounds: Bounds) -> i64 {
+    if has.least <= want && want <= has.most {
+        return 0
+    }
+    if want >= LOWER_WEIGHT && want <= UPPER_WEIGHT {
+        if has.least > want && has.least <= UPPER_WEIGHT {
+            return has.least - want
+        }
+        if has.most < want {
+            return UPPER_WEIGHT - has.most
+        }
+        return has.least - std.num.min(want, bounds.weight.least)
+    }
+    if want < LOWER_WEIGHT {
+        if has.most < want {
+            return want - has.most
+        }
+        return has.least - std.num.min(want, bounds.weight.least)
+    }
+    if has.least > want {
+        return has.least - want
+    }
+    std.num.max(want, bounds.weight.most) - has.most
+}
+
+/// The face of `family` that is nearest to what is asked for, counted from 1,
+/// or 0 if the page brings none.
+pub fn best_face(faces: Vec<Face>, family: str, weight: i64, italic: bool) -> u64 {
+    let bounds = Bounds { weight: Range { least: 1000, most: 0 }, slope: Range { least: 1000, most: 0 } }
+    for f in faces {
+        if f.family == family {
+            bounds.weight = Range { least: std.num.min(bounds.weight.least, f.weight.least), most: std.num.max(bounds.weight.most, f.weight.most) }
+            bounds.slope = Range { least: std.num.min(bounds.slope.least, f.slope.least), most: std.num.max(bounds.slope.most, f.slope.most) }
+        }
+    }
+    let slope = if italic { ITALIC } else { 0 }
+    let best: u64 = 0
+    let style: i64 = 0
+    let heavy: i64 = 0
+    for i in 0..faces.len() {
+        if faces[i].family != family {
+            continue
+        }
+        let a = style_distance(faces[i].slope, slope, bounds)
+        let b = weight_distance(faces[i].weight, weight, bounds)
+        if best == 0 || a < style || (a == style && b < heavy) {
+            best = i + 1
+            style = a
+            heavy = b
+        }
+    }
+    best
+}
+
+// ---- From here on, not translated ----
+
+priv fn hex(text: str) -> i64 {
+    let n: i64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let d: i64 = if c >= '0' && c <= '9' { (c - '0').to_i64() } else if c >= 'a' && c <= 'f' { (c - 'a').to_i64() + 10 } else { 0 }
+        n = std.num.min(n * 16 + d, 0x10FFFF)
+    }
+    n
+}
+
+/// Whether a `unicode-range` has the usual letters.
+priv fn latin(range: str) -> bool {
+    if range.trim().is_empty() {
+        return true
+    }
+    for part in lower(range).split(",") {
+        let ends = split_top(part.trim().replace("u+", ""), '-')
+        if ends.is_empty() {
+            continue
+        }
+        let from = hex(ends[0].replace("?", "0"))
+        let to = hex(if ends.len() > 1 { ends[1].clone() } else { ends[0].replace("?", "f") })
+        if from <= 65 && to >= 122 {
+            return true
+        }
+    }
+    false
+}
+
+/// Reads one `@font-face`.
+priv fn face_from(list: Vec<css.Declaration>) -> Option<Face> {
+    let f = Face { family: "", weight: Range { least: 400, most: 400 }, slope: Range { least: 0, most: 0 }, url: "" }
+    let best: u64 = 0
+    for d in list {
+        let v = lower(d.value.trim())
+        if d.name == "font-family" {
+            f.family = v.replace("\"", "").replace("'", "").trim().clone()
+        } else if d.name == "font-weight" {
+            let ends = split_top(v, ' ')
+            if !ends.is_empty() {
+                let a = weight_of(ends[0], 400)
+                f.weight = Range { least: a, most: if ends.len() > 1 { std.num.max(weight_of(ends[1], a), a) } else { a } }
+            }
+        } else if d.name == "font-style" {
+            if v.starts_with("italic") || v.starts_with("oblique") {
+                f.slope = Range { least: ITALIC, most: ITALIC }
+            }
+        } else if d.name == "unicode-range" {
+            if !latin(v) {
+                return .None
+            }
+        } else if d.name == "src" {
+            for part in split_top(d.value, ',') {
+                let url = url_in(part)
+                let what = lower(part)
+                let rank: u64 = if url.is_empty() || what.contains("embedded-opentype") || what.contains("svg") || what.contains(".eot") { 0 } else if what.contains("woff2") { 3 } else if what.contains("woff") { 2 } else { 1 }
+                if rank > best {
+                    best = rank
+                    f.url = url
+                }
+            }
+        }
+    }
+    if f.family.is_empty() || f.url.is_empty() { .None } else { .Some(f) }
+}
+
+/// Fonts that Windows always has, under the names that Chromium accepts.
+priv fn installed(name: str) -> Option<Family> {
+    if name == "arial" || name == "helvetica" || name == "sans-serif" { return .Some(.Sans) }
+    if name == "segoe ui" || name == "system-ui" || name == "blinkmacsystemfont" || name == "segoe ui variable" { return .Some(.System) }
+    if name == "times new roman" || name == "times" || name == "serif" { return .Some(.Serif) }
+    if name == "monospace" || name == "consolas" { return .Some(.Mono) }
+    if name == "courier new" || name == "courier" { return .Some(.Courier) }
+    if name == "georgia" { return .Some(.Georgia) }
+    if name == "verdana" { return .Some(.Verdana) }
+    if name == "tahoma" { return .Some(.Tahoma) }
+    if name == "trebuchet ms" { return .Some(.Trebuchet) }
+    if name == "segoe fluent icons" { return .Some(.Symbols) }
+    if name == "calibri" { return .Some(.Calibri) }
+    if name == "cambria" { return .Some(.Cambria) }
+    .None
+}
+
+/// The first installed font of a `font-family` list.
+priv fn family(value: str) -> Family {
+    for part in lower(value).replace("\"", "").replace("'", "").split(",") {
+        if installed(part.trim()) is .Some(f) {
+            return f
+        }
+    }
+    .Serif
+}
+
+/// The face that a `font-family` list asks for, from 1, or 0 if an installed
+/// font comes first.
+priv fn face_for(faces: Vec<Face>, value: str, weight: i64, italic: bool) -> u64 {
+    for part in lower(value).replace("\"", "").replace("'", "").split(",") {
+        let found = best_face(faces, part.trim(), weight, italic)
+        if found != 0 {
+            return found
+        }
+        if installed(part.trim()) is .Some(_) {
+            return 0
+        }
+    }
+    0
+}
+
+priv fn weight_of(value: str, inherited: i64) -> i64 {
+    if value == "normal" { return 400 }
+    if value == "bold" { return 700 }
+    if value == "bolder" { return if inherited < 350 { 400 } else if inherited < 550 { 700 } else { std.num.max(inherited, 900) } }
+    if value == "lighter" { return if inherited < 550 { std.num.min(inherited, 100) } else if inherited < 750 { 400 } else { 700 } }
+    if number(value) is .Some(n) { std.num.clamp(n / 1000, 1, 1000) } else { inherited }
+}
+
+/// Gives every element the face it asks for.
+priv fn choose_faces(mut styles: Vec<Style>, faces: Vec<Face>, doc: dom.Document) {
+    if faces.is_empty() {
+        return
+    }
+    // What was asked for before, and what came out.
+    let seen: Vec<Style> = []
+    for i in 0..styles.len() {
+        let s = styles[i]
+        if s.web == 0 || !(doc.nodes[i].kind is .Element) {
+            continue
+        }
+        let done = false
+        for k in seen {
+            if k.web == s.web && k.weight == s.weight && k.font.italic == s.font.italic {
+                styles[i].face = k.face
+                done = true
+                break
+            }
+        }
+        if !done {
+            styles[i].face = face_for(faces, doc.names[s.web], s.weight, s.font.italic)
+            seen.push(styles[i])
+        }
+    }
+}
+
+/// The faces that something on the page is written with.
+pub fn used_faces(p: Page) -> Vec<bool> {
+    let used: Vec<bool> = []
+    for _ in p.faces {
+        used.push(false)
+    }
+    for s in p.styles {
+        if s.face != 0 && !(s.display is .None) {
+            used[s.face - 1] = true
+        }
+    }
+    used
+}
+
+/// Puts the fonts that have arrived: `ids` has one per face, or 0. Windows
+/// only has to thicken or slant the letters if the face lacks that.
+pub fn use_fonts(mut p: Page, ids: Vec<u64>) {
+    for i in 0..p.styles.len() {
+        let s = p.styles[i]
+        if s.face != 0 && s.font.web == 0 && ids[s.face - 1] != 0 {
+            let f = p.faces[s.face - 1]
+            // Only the usual weight of a font with many is drawn.
+            p.styles[i].font.bold = s.weight >= 600 && f.weight.least < 600
+            p.styles[i].font.italic = s.font.italic && f.slope.most == 0
+            p.styles[i].font.web = ids[s.face - 1]
+        }
+    }
+}

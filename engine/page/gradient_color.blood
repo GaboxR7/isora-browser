@@ -1,0 +1,246 @@
+// Gradients. How they are worked out is translated from Chromium,
+// third_party/blink/renderer/core/css/css_gradient_value.cc (EndPointsFromAngle,
+// AddStops, RadiusToSide, RadiusToCorner and EllipseRadius). Copyright 2008
+// Apple Inc. and 2015 Google Inc. BSD licence, in LICENSE.chromium.
+
+namespace page
+
+/// Red, green, blue and alpha, from 0 to 1 and premultiplied.
+@derive(Copy)
+pub struct Rgba {
+    pub r: f32
+    pub g: f32
+    pub b: f32
+    pub a: f32
+}
+
+@derive(Copy)
+pub struct Dot {
+    pub x: f32
+    pub y: f32
+}
+
+@derive(Copy)
+pub struct Stop {
+    pub color: Rgba
+    /// Whether the page says where it goes, and where.
+    pub placed: bool
+    pub at: f32
+}
+
+/// Where a gradient goes: from `from` along the line `by`, or, `around`, from
+/// a centre in `from` with the radii of `by`.
+pub struct Gradient {
+    around: bool
+    from: Dot
+    by: Dot
+    again: bool
+    stops: Vec<Stop>
+}
+
+priv struct Ends {
+    from: Dot
+    to: Dot
+}
+
+/// The two ends of a line at an angle, so that it covers the box.
+priv fn ends_from_angle(turn: f32, w: f32, h: f32) -> Ends {
+    let angle = std.f32.rem_euclid(turn, 360.0)
+    if angle == 0.0 { return Ends { from: Dot { x: 0.0, y: h }, to: Dot { x: 0.0, y: 0.0 } } }
+    if angle == 90.0 { return Ends { from: Dot { x: 0.0, y: 0.0 }, to: Dot { x: w, y: 0.0 } } }
+    if angle == 180.0 { return Ends { from: Dot { x: 0.0, y: 0.0 }, to: Dot { x: 0.0, y: h } } }
+    if angle == 270.0 { return Ends { from: Dot { x: w, y: 0.0 }, to: Dot { x: 0.0, y: 0.0 } } }
+    let slope = std.f32.tan((90.0 - angle) * (std.f32.PI / 180.0))
+    let across = -1.0 / slope
+    let hw = w / 2.0
+    let hh = h / 2.0
+    let cx = if angle < 180.0 { hw } else { 0.0 - hw }
+    let cy = if angle < 90.0 || angle >= 270.0 { hh } else { 0.0 - hh }
+    let c = cy - across * cx
+    let x = c / (slope - across)
+    let y = across * x + c
+    Ends { from: Dot { x: hw - x, y: hh + y }, to: Dot { x: hw + x, y: hh - y } }
+}
+
+priv fn pick(a: f32, b: f32, far: bool) -> f32 {
+    if far { std.f32.max(a, b) } else { std.f32.min(a, b) }
+}
+
+priv fn radius_to_side(p: Dot, w: f32, h: f32, circle: bool, far: bool) -> Dot {
+    let dx = pick(std.f32.abs(p.x), std.f32.abs(p.x - w), far)
+    let dy = pick(std.f32.abs(p.y), std.f32.abs(p.y - h), far)
+    if circle { Dot { x: pick(dx, dy, far), y: pick(dx, dy, far) } } else { Dot { x: dx, y: dy } }
+}
+
+priv fn radius_to_corner(p: Dot, w: f32, h: f32, circle: bool, far: bool) -> Dot {
+    let best = Dot { x: 0.0, y: 0.0 }
+    let distance: f32 = -1.0
+    for c in [Dot { x: 0.0, y: 0.0 }, Dot { x: w, y: 0.0 }, Dot { x: w, y: h }, Dot { x: 0.0, y: h }] {
+        let away = Dot { x: c.x - p.x, y: c.y - p.y }
+        let d = std.f32.hypot(away.x, away.y)
+        if distance < 0.0 || (if far { d > distance } else { d < distance }) {
+            best = away
+            distance = d
+        }
+    }
+    if circle {
+        return Dot { x: distance, y: distance }
+    }
+    let side = radius_to_side(p, w, h, false, far)
+    if side.x == 0.0 || side.y == 0.0 {
+        return Dot { x: 0.0, y: 0.0 }
+    }
+    let ratio = side.x / side.y
+    let a = std.f32.sqrt(best.x * best.x + best.y * best.y * ratio * ratio)
+    Dot { x: a, y: a / ratio }
+}
+
+/// Gives a place to every stop: the ends, never back, and evenly between.
+pub fn place_stops(mut stops: Vec<Stop>) {
+    let last = stops.len() - 1
+    if !stops[0].placed {
+        stops[0].placed = true
+        stops[0].at = 0.0
+    }
+    if !stops[last].placed {
+        stops[last].placed = true
+        stops[last].at = 1.0
+    }
+    let most = std.f32.MIN
+    for i in 0..stops.len() {
+        if stops[i].placed {
+            most = std.f32.max(most, stops[i].at)
+            stops[i].at = most
+        }
+    }
+    let from: u64 = 0
+    for i in 1..stops.len() {
+        if !stops[i].placed { continue }
+        let start = stops[from].at
+        let step = (stops[i].at - start) / (i - from).to_f32()
+        for j in from + 1..i {
+            stops[j].at = start + step * (j - from).to_f32()
+        }
+        from = i
+    }
+}
+
+priv fn numbers(text: str) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for word in text.split(",") {
+        try {
+            out.push(std.num.parse_f32(word)?)
+        } catch {
+            std.Malformed { .. } => { return [] },
+        }
+    }
+    out
+}
+
+/// A colour written as a number, which has more digits than an `f32` keeps.
+priv fn color_number(text: str) -> u32 {
+    let n: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' || n > 0xFFFFFFFF { return 0 }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    if n > 0xFFFFFFFF { 0 } else { n.to_u32() }
+}
+
+/// From the numbers of `gradient.blood`, for a box of `w` by `h` whose pixels
+/// are `scale` real ones.
+pub fn read_gradient(text: str, w: f32, h: f32, scale: f32) -> Option<Gradient> {
+    let parts = text.split("|")
+    let n = numbers(parts[0])
+    let out = Gradient { around: false, from: Dot { x: 0.0, y: 0.0 }, by: Dot { x: 0.0, y: 0.0 }, again: false, stops: [] }
+    let long: f32 = 0.0
+    if n.len() == 5 && n[0] == 0.0 {
+        // "Magic" corners, so that the middle touches the other two.
+        let angle = if n[3] != 0.0 && n[4] != 0.0 {
+            90.0 - std.f32.atan2(w * (0.0 - n[4]), h * n[3]) * (180.0 / std.f32.PI)
+        } else {
+            n[2] / 1000.0
+        }
+        let ends = ends_from_angle(angle, w, h)
+        out.from = ends.from
+        out.by = Dot { x: ends.to.x - ends.from.x, y: ends.to.y - ends.from.y }
+        long = std.f32.hypot(out.by.x, out.by.y)
+    } else if n.len() == 12 {
+        let center = Dot { x: n[8] / 10000.0 * w + n[9] * scale, y: n[10] / 10000.0 * h + n[11] * scale }
+        let circle = n[2] != 0.0
+        out.around = true
+        out.from = center
+        out.by = if n[3] == 1.0 {
+            radius_to_side(center, w, h, circle, false)
+        } else if n[3] == 2.0 {
+            radius_to_corner(center, w, h, circle, false)
+        } else if n[3] == 3.0 {
+            radius_to_side(center, w, h, circle, true)
+        } else if n[3] == 4.0 {
+            Dot { x: n[4] / 10000.0 * w + n[5] * scale, y: n[6] / 10000.0 * (if circle { w } else { h }) + n[7] * scale }
+        } else {
+            radius_to_corner(center, w, h, circle, true)
+        }
+        long = out.by.x
+    } else {
+        return .None
+    }
+    out.again = n[1] != 0.0
+    for i in 1..parts.len() {
+        let words = parts[i].split(",")
+        let v = numbers(parts[i])
+        if words.len() != 4 || v.len() != 4 { return .None }
+        let c = color_number(words[0])
+        let a = (c >> 24).to_f32() / 255.0
+        let color = Rgba { r: (c >> 16 & 255).to_f32() / 255.0 * a, g: (c >> 8 & 255).to_f32() / 255.0 * a, b: (c & 255).to_f32() / 255.0 * a, a: a }
+        out.stops.push(Stop { color: color, placed: v[1] != 0.0, at: if long > 0.0 { v[2] / 10000.0 + v[3] * scale / long } else { 0.0 } })
+    }
+    if out.stops.is_empty() {
+        return .None
+    }
+    place_stops(mut out.stops)
+    .Some(out)
+}
+
+priv fn color_at(g: Gradient, along: f32) -> Rgba {
+    let count = g.stops.len()
+    let first = g.stops[0]
+    let last = g.stops[count - 1]
+    let t = along
+    if g.again {
+        let span = last.at - first.at
+        if span < std.f32.EPSILON {
+            return last.color
+        }
+        t = first.at + std.f32.rem_euclid(t - first.at, span)
+    }
+    let next: u64 = 0
+    while next < count && g.stops[next].at <= t {
+        next += 1
+    }
+    if next == 0 { return first.color }
+    if next == count { return last.color }
+    let a = g.stops[next - 1]
+    let b = g.stops[next]
+    let k = (t - a.at) / (b.at - a.at)
+    Rgba {
+        r: a.color.r + (b.color.r - a.color.r) * k,
+        g: a.color.g + (b.color.g - a.color.g) * k,
+        b: a.color.b + (b.color.b - a.color.b) * k,
+        a: a.color.a + (b.color.a - a.color.a) * k,
+    }
+}
+
+/// The colour at a point of the box, premultiplied.
+pub fn gradient_at(g: Gradient, x: f32, y: f32) -> Rgba {
+    let dx = x - g.from.x
+    let dy = y - g.from.y
+    let t = if g.around {
+        if g.by.x <= 0.0 || g.by.y <= 0.0 { std.f32.MAX } else { std.f32.hypot(dx / g.by.x, dy / g.by.y) }
+    } else {
+        let long = g.by.x * g.by.x + g.by.y * g.by.y
+        if long > 0.0 { (dx * g.by.x + dy * g.by.y) / long } else { 1.0 }
+    }
+    color_at(g, t)
+}

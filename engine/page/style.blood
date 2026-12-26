@@ -1,0 +1,1587 @@
+namespace page
+
+// The computed style of every element: cascade, inheritance and the
+// properties that layout and painting understand.
+
+@derive(Copy, Eq)
+pub enum Display { None, Inline, Block, InlineBlock, Flex, InlineFlex, Grid, Table, Row, Cell, RowGroup, Contents }
+
+@derive(Copy, Eq)
+pub enum Position { Static, Relative, Absolute, Fixed }
+
+@derive(Copy, Eq)
+pub enum Side { None, Left, Right, Both }
+
+/// Alignment along a line, a row or a column.
+@derive(Copy, Eq)
+pub enum Align { Auto, Start, Center, End, Stretch, Between, Around, Evenly, Baseline }
+
+@derive(Copy, Eq)
+pub enum Space { Normal, NoWrap, Pre, PreWrap }
+
+@derive(Copy, Eq)
+pub enum Family { Sans, System, Serif, Mono, Courier, Georgia, Verdana, Tahoma, Trebuchet, Calibri, Cambria, Symbols }
+
+@derive(Copy, Eq)
+pub struct Font {
+    pub size: i64
+    pub bold: bool
+    pub italic: bool
+    pub family: Family
+    /// The font that the page brought, or 0. `family` has the letters it lacks.
+    pub web: u64 = 0
+}
+
+@derive(Copy)
+pub struct Edges {
+    pub t: Len
+    pub r: Len
+    pub b: Len
+    pub l: Len
+}
+
+const NO_EDGES: Edges = Edges { t: ZERO, r: ZERO, b: ZERO, l: ZERO }
+
+@derive(Copy)
+pub struct Border {
+    pub w: i64
+    pub color: u32
+    pub on: bool
+}
+
+const NO_BORDER: Border = Border { w: 3, color: 0, on: false }
+
+@derive(Copy)
+pub struct Style {
+    pub display: Display = .Inline
+    // Inherited.
+    pub font: Font = Font { size: 16, bold: false, italic: false, family: .Serif }
+    pub color: u32 = 0xFF000000
+    pub align: Align = .Start
+    pub space: Space = .Normal
+    /// Line height in pixels, or in hundredths of the font size when `line_px`
+    /// is false. Below 0, what the font wants.
+    pub line: i64 = -1
+    pub line_px: bool = false
+    pub upper: bool = false
+    pub visible: bool = true
+    /// Text sent out of sight with `text-indent`, to show a picture instead.
+    pub ghost: bool = false
+    /// Colour of drawings: 0 if it is not set, 1 for none.
+    pub fill: u32 = 0
+    pub bullets: u8 = 1
+    pub underline: bool = false
+    /// The colour of that line, or 0 for the one of the text.
+    pub line_color: u32 = 0
+    /// `::marker`: its colour, or 0 for that of the text, and its words, as an
+    /// index of the names, or 0.
+    pub mark_color: u32 = 0
+    pub mark_text: u64 = 0
+    /// The gradients of its background, as an index of the names, or 0, and a
+    /// colour that stands for them. `sized` is for those that make a pattern.
+    pub gradient: u64 = 0
+    pub under: u32 = 0
+    pub sized: bool = false
+    /// `filter`, as an index of the names, or 0.
+    pub filter: u64 = 0
+    /// The `a` element this is inside of, or 0.
+    pub link: u64 = 0
+    pub dark: bool = false
+    /// Where custom properties are looked up.
+    pub scope: u64 = 0
+    /// How far text sits above its line, and how far the parent's does.
+    pub raise: i64 = 0
+    pub raised: i64 = 0
+    // Not inherited.
+    pub background: u32 = 0
+    /// Its picture. An `svg` element has its own drawing here.
+    pub layer: Layer = Layer {}
+    pub margin: Edges = NO_EDGES
+    pub padding: Edges = NO_EDGES
+    pub inset: Edges = Edges { t: AUTO, r: AUTO, b: AUTO, l: AUTO }
+    pub border_t: Border = NO_BORDER
+    pub border_r: Border = NO_BORDER
+    pub border_b: Border = NO_BORDER
+    pub border_l: Border = NO_BORDER
+    pub radius: i64 = 0
+    /// Corners that are not round: 1 top left, 2 top right, 4 bottom right and
+    /// 8 bottom left.
+    pub square: u8 = 0
+    /// Painted through a mask. If it is a picture it is `mask`, and `tint` is
+    /// the colour that shows through it.
+    pub masked: bool = false
+    /// The weight, the `font-family` list as an index of the names, and the
+    /// face of the page that goes with them, from 1.
+    pub weight: i64 = 400
+    pub web: u64 = 0
+    pub face: u64 = 0
+    /// `transform` and `transform-origin`, as indexes of the names, or 0.
+    pub transform: u64 = 0
+    pub origin: u64 = 0
+    pub z: i64 = 0
+    pub z_auto: bool = true
+    /// In thousandths.
+    pub opacity: i64 = 1000
+    /// Its background only shows through its letters.
+    pub cut: bool = false
+    /// The colour behind its text, as far as it can be told. Inherited.
+    pub behind: u32 = 0xFFFFFFFF
+    /// The `box-shadow` value, as an index of the names of the document.
+    pub shadow: u64 = 0
+    /// Text that does not fit ends in "…".
+    pub ellipsis: bool = false
+    /// Colour (0 if not set) and slant of the example text of a field.
+    pub hint: u32 = 0
+    pub hint_italic: bool = false
+    pub mask: Layer = Layer {}
+    pub tint: u32 = 0
+    /// Shows a bullet or a number.
+    pub marker: bool = false
+    pub width: Len = AUTO
+    /// As wide as what it holds, when `width` is AUTO.
+    pub fit: bool = false
+    pub height: Len = AUTO
+    pub min_w: Len = AUTO
+    pub max_w: Len = AUTO
+    pub min_h: Len = AUTO
+    pub max_h: Len = AUTO
+    pub border_box: bool = false
+    pub position: Position = .Static
+    /// `position: sticky`, which is kept as `relative`. Its place is the one in
+    /// the flow: nothing here follows the scrolling.
+    pub sticky: bool = false
+    /// Whether it was part of a line before it was taken out of the flow.
+    pub in_line: bool = false
+    pub float: Side = .None
+    pub clear: Side = .None
+    pub clip: bool = false
+    pub middle: bool = false
+    pub column: bool = false
+    pub reverse: bool = false
+    pub wrap: bool = false
+    pub justify: Align = .Start
+    pub items: Align = .Stretch
+    pub self_align: Align = .Auto
+    pub grow: i64 = 0
+    pub shrink: i64 = 1000
+    pub basis: Len = AUTO
+    pub gap_row: i64 = 0
+    pub gap_col: i64 = 0
+    pub order: i64 = 0
+    /// Index into `Page.grids`; 0 means no template.
+    pub grid: u64 = 0
+    /// Interned `grid-area` name, or 0.
+    pub area: u64 = 0
+    pub col_start: i64 = 0
+    pub col_span: i64 = 1
+    pub row_start: i64 = 0
+    pub row_span: i64 = 1
+}
+
+/// One column or row of a grid template.
+@derive(Copy, Eq)
+pub struct Track {
+    pub size: Len
+    /// Share of the free space, in thousandths.
+    pub fr: i64
+    /// Smallest size; `auto` means what the content needs.
+    pub least: Len
+    /// Never wider than its smallest content.
+    pub tight: bool = false
+}
+
+pub struct Grid {
+    pub columns: Vec<Track>
+    pub rows: Vec<Track>
+    /// Smallest column of an `auto-fill` template, or 0.
+    pub fill: i64
+    pub areas: Vec<Vec<u64>>
+}
+
+/// An image whose size is known.
+@derive(Copy)
+pub struct Media {
+    pub node: u64
+    pub w: i64
+    pub h: i64
+}
+
+pub struct Page {
+    pub doc: dom.Document
+    /// One per node; text nodes keep the default.
+    pub styles: Vec<Style>
+    pub grids: Vec<Grid>
+    pub media: Vec<Media>
+    /// What shows behind everything.
+    pub canvas: u32
+    /// It runs scripts: a click matters anywhere, so every box is kept.
+    pub live: bool = false
+    /// The fonts that the page brings.
+    pub faces: Vec<Face> = []
+}
+
+priv struct Scope {
+    parent: u64
+    names: Vec<str>
+    values: Vec<str>
+}
+
+@derive(Copy)
+priv struct Entry {
+    rule: u64
+    selector: u64
+}
+
+@derive(Copy)
+priv struct Hit {
+    weight: u64
+    rule: u64
+}
+
+/// The style sheets of a page, with rules filed by what they require.
+priv struct Rules {
+    list: Vec<css.StyleRule>
+    /// Rules before this index are the browser's own.
+    own: u64
+    by_key: Map<str, Vec<Entry>>
+}
+
+
+/// The key of the last compound: `#id`, `.class`, a tag name or `*`.
+priv fn key_of(sel: css.Selector) -> str {
+    let last = sel.compounds[sel.compounds.len() - 1]
+    let best = "*"
+    for p in last.parts {
+        if p.kind is .Never {
+            return ""
+        }
+        if p.kind is .Id {
+            return "#${p.name}"
+        }
+        if p.kind is .Class {
+            best = ".${p.name}"
+        } else if p.kind is .Type && best == "*" {
+            best = p.name.clone()
+        }
+    }
+    best
+}
+
+priv fn file(mut rules: Rules, move sheet: css.Stylesheet) {
+    for rule in move sheet.rules {
+        let index = rules.list.len()
+        for i in 0..rule.selectors.len() {
+            let key = key_of(rule.selectors[i])
+            let which = css.pseudo_element(rule.selectors[i])
+            if key.is_empty() || which is .Never {
+                continue
+            }
+            // Generated content is filed apart.
+            if which is .Before { key = "<$key" }
+            if which is .After { key = ">$key" }
+            if which is .Placeholder { key = "?$key" }
+            if which is .Marker { key = "!$key" }
+            let list = rules.by_key.get(key) ?? []
+            list.push(Entry { rule: index, selector: i })
+            rules.by_key.insert(key, list)
+        }
+        rules.list.push(move rule)
+    }
+}
+
+priv fn find(doc: dom.Document, rules: Rules, node: u64, key: str, mut hits: Vec<Hit>) {
+    let .Some(list) = rules.by_key.get_view(key) else { return }
+    for i in 0..list.len() {
+        let e = list[i]
+        let sel = rules.list[e.rule].selectors[e.selector]
+        if css.matches(doc, node, sel) {
+            let weight = sel.specificity
+            if e.rule >= rules.own {
+                weight += 1125899906842624
+            }
+            hits.push(Hit { weight: weight, rule: e.rule })
+        }
+    }
+}
+
+/// Matching rules, weakest first. With `side` they are those of the content
+/// generated before (`<`) or after (`>`) the element.
+priv fn matching(doc: dom.Document, rules: Rules, node: u64, side: str) -> Vec<Hit> {
+    let hits: Vec<Hit> = []
+    find(doc, rules, node, "$side*", mut hits)
+    find(doc, rules, node, "$side${doc.names[doc.nodes[node].name]}", mut hits)
+    if doc.attr(node, "id") is .Some(id) {
+        find(doc, rules, node, "$side#$id", mut hits)
+    }
+    if doc.attr(node, "class") is .Some(classes) {
+        for name in classes.replace("\n", " ").replace("\t", " ").split(" ") {
+            if !name.is_empty() {
+                find(doc, rules, node, "$side.$name", mut hits)
+            }
+        }
+    }
+    hits.sort_by { a, b =>
+        if a.weight != b.weight { a.weight.cmp(b.weight) } else { a.rule.cmp(b.rule) }
+    }
+    hits
+}
+
+priv fn lookup(scopes: Vec<Scope>, from: u64, name: str) -> Option<str> {
+    let at = from
+    while at != 0 {
+        for i in 0..scopes[at].names.len() {
+            if scopes[at].names[i] == name {
+                return .Some(scopes[at].values[i].clone())
+            }
+        }
+        at = scopes[at].parent
+    }
+    .None
+}
+
+/// Replaces every `var()`. `None` when one has neither a value nor a fallback.
+priv fn substitute(text: str, scopes: Vec<Scope>, scope: u64, depth: u64) -> Option<str> {
+    if !text.contains("var(") {
+        return .Some(text.clone())
+    }
+    if depth > 16 || text.len() > 20000 {
+        return .None
+    }
+    let out = ""
+    let i: u64 = 0
+    let from: u64 = 0
+    while i + 4 <= text.len() {
+        if text.byte(i) != 'v' || text[i..i + 4] != "var(" {
+            i += 1
+            continue
+        }
+        out.push(text[from..i])
+        let level: u64 = 1
+        let end = i + 4
+        let comma: u64 = 0
+        while end < text.len() {
+            let c = text.byte(end)
+            if c == '(' {
+                level += 1
+            } else if c == ')' {
+                level -= 1
+                if level == 0 {
+                    break
+                }
+            } else if c == ',' && level == 1 && comma == 0 {
+                comma = end
+            }
+            end += 1
+        }
+        if end >= text.len() {
+            return .None
+        }
+        let name: str = text[(i + 4)..(if comma > 0 { comma } else { end })].trim().clone()
+        let value: Option<str> = .None
+        if lookup(scopes, scope, name) is .Some(raw) {
+            value = substitute(raw, scopes, scope, depth + 1)
+        }
+        if value is .None && comma > 0 {
+            let fallback: str = text[(comma + 1)..end].trim().clone()
+            value = substitute(fallback, scopes, scope, depth + 1)
+        }
+        let .Some(found) = value else { return .None }
+        out.push(found)
+        i = end + 1
+        from = i
+    }
+    out.push(text[from..text.len()])
+    .Some(out)
+}
+
+priv fn edges(value: str, old: Edges, u: Units) -> Edges {
+    let v: Vec<Len> = []
+    for word in split_top(value, ' ') {
+        let .Some(l) = length(word, u) else { return old }
+        v.push(l)
+    }
+    if v.is_empty() || v.len() > 4 {
+        return old
+    }
+    let r = if v.len() > 1 { v[1] } else { v[0] }
+    Edges { t: v[0], r: r, b: if v.len() > 2 { v[2] } else { v[0] }, l: if v.len() > 3 { v[3] } else { r } }
+}
+
+/// Reads `1px solid red` in any order.
+priv fn border(value: str, current: u32, u: Units) -> Border {
+    let out = Border { w: 3, color: current, on: false }
+    for word in split_top(value, ' ') {
+        if word == "none" || word == "hidden" {
+            return Border { w: 0, color: 0, on: false }
+        }
+        if border_style(word) {
+            out.on = true
+        } else if color(word, current) is .Some(c) {
+            // Before the length: `rgba(255, …)` has numbers too.
+            out.color = c
+        } else if word == "thin" || word == "thick" {
+            out.w = if word == "thin" { 1 } else { 5 }
+        } else if length(word, u) is .Some(l) {
+            out.w = l.px
+        }
+    }
+    out
+}
+
+priv fn border_style(word: str) -> bool {
+    word == "solid" || word == "dashed" || word == "dotted" || word == "double" || word == "inset" || word == "outset" || word == "groove" || word == "ridge"
+}
+
+priv fn alignment(value: str) -> Align {
+    let v = value.replace("safe ", "").replace("first ", "")
+    if v == "center" || v == "-webkit-center" { return .Center }
+    if v == "flex-end" || v == "end" || v == "right" { return .End }
+    if v == "stretch" { return .Stretch }
+    if v == "space-between" { return .Between }
+    if v == "space-around" { return .Around }
+    if v == "space-evenly" { return .Evenly }
+    if v == "baseline" { return .Baseline }
+    if v == "auto" || v == "normal" { return .Auto }
+    .Start
+}
+
+priv fn font_size(value: str, inherited: i64, u: Units) -> i64 {
+    let scale: i64 = 0
+    if value == "medium" { scale = 100 }
+    if value == "small" { scale = 81 }
+    if value == "x-small" { scale = 62 }
+    if value == "xx-small" { scale = 56 }
+    if value == "large" { scale = 112 }
+    if value == "x-large" { scale = 150 }
+    if value == "xx-large" { scale = 200 }
+    if scale > 0 {
+        return 16 * scale / 100
+    }
+    if value == "smaller" { return inherited * 5 / 6 }
+    if value == "larger" { return inherited * 6 / 5 }
+    if length(value, u) is .Some(l) {
+        if !l.auto {
+            return std.num.clamp(l.of(inherited), 0, 400)
+        }
+    }
+    inherited
+}
+
+priv fn bold(value: str, inherited: bool) -> bool {
+    if value == "bold" || value == "bolder" { return true }
+    if value == "normal" || value == "lighter" { return false }
+    if number(value) is .Some(n) { n >= 600000 } else { inherited }
+}
+
+priv fn display(value: str, old: Display) -> Display {
+    if value == "none" { return .None }
+    if value == "inline" { return .Inline }
+    if value == "block" || value == "list-item" || value == "flow-root" || value == "table-caption" || value == "-webkit-box" { return .Block }
+    if value == "inline-block" { return .InlineBlock }
+    if value == "flex" { return .Flex }
+    if value == "inline-flex" { return .InlineFlex }
+    if value == "grid" || value == "inline-grid" { return .Grid }
+    if value == "table" || value == "inline-table" { return .Table }
+    if value == "table-row" { return .Row }
+    if value == "table-cell" { return .Cell }
+    if value == "table-row-group" || value == "table-header-group" || value == "table-footer-group" { return .RowGroup }
+    if value == "contents" { return .Contents }
+    old
+}
+
+/// Tracks of `grid-template-columns` or `-rows`.
+priv fn tracks(value: str, u: Units, mut fill: i64, depth: u64) -> Vec<Track> {
+    let out: Vec<Track> = []
+    for word in split_top(value, ' ') {
+        if word.starts_with("[") || depth > 3 {
+            continue
+        }
+        let open: u64 = 0
+        while open < word.len() && word.byte(open) != '(' {
+            open += 1
+        }
+        let name: str = word[0..open].clone()
+        let inside: str = if open < word.len() { word[(open + 1)..(word.len() - 1)].clone() } else { "" }
+        if name == "repeat" {
+            let parts = split_top(inside, ',')
+            if parts.len() < 2 {
+                continue
+            }
+            let comma: u64 = 0
+            while inside.byte(comma) != ',' {
+                comma += 1
+            }
+            let body: str = inside[(comma + 1)..inside.len()].trim().clone()
+            let unit = tracks(body, u, mut fill, depth + 1)
+            if number(parts[0]) is .Some(n) {
+                for _ in 0..std.num.clamp(n / 1000, 0, 60) {
+                    for t in unit {
+                        out.push(t)
+                    }
+                }
+            } else {
+                // `auto-fill`: the column count depends on the width.
+                fill = std.num.max(fill, 1)
+                for t in unit {
+                    out.push(t)
+                }
+            }
+        } else if name == "minmax" {
+            let parts = split_top(inside, ',')
+            if parts.len() == 2 {
+                let least = length(parts[0], u) ?? AUTO
+                if !least.auto && least.px > 0 {
+                    fill = std.num.max(fill, least.px)
+                }
+                let most = tracks(parts[1], u, mut fill, depth + 1)
+                if most.len() == 1 {
+                    let t = most[0]
+                    t.least = least
+                    out.push(t)
+                }
+            }
+        } else if word.ends_with("fr") {
+            let digits: str = word[0..word.len() - 2].clone()
+            out.push(Track { size: ZERO, fr: number(digits) ?? 1000, least: AUTO })
+        } else {
+            let size = length(word, u) ?? AUTO
+            out.push(Track { size: size, fr: 0, least: size, tight: word == "min-content" })
+        }
+    }
+    out
+}
+
+/// The names in `"a a" "b c"`.
+priv fn areas(value: str, mut doc: dom.Document) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    let quote: u8 = 0
+    let start: u64 = 0
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if quote == 0 && (c == '"' || c == '\'') {
+            quote = c
+            start = i + 1
+        } else if quote != 0 && c == quote {
+            quote = 0
+            let row: Vec<u64> = []
+            let names: str = value[start..i].clone()
+            for name in names.split(" ") {
+                if name == "." {
+                    row.push(0)
+                } else if !name.is_empty() {
+                    row.push(doc.intern(name))
+                }
+            }
+            out.push(row)
+        }
+    }
+    out
+}
+
+/// `2`, `span 2`, `1 / 3`, `1 / span 2`, `1 / -1`.
+priv fn placement(value: str, mut start: i64, mut span: i64) {
+    let parts = value.split("/")
+    let first = ""
+    let second = ""
+    let i: u64 = 0
+    for p in parts {
+        if i == 0 { first = p.trim().clone() }
+        if i == 1 { second = p.trim().clone() }
+        i += 1
+    }
+    if first.starts_with("span ") {
+        let n: str = first[5..first.len()].trim().clone()
+        span = std.num.clamp((number(n) ?? 1000) / 1000, 1, 60)
+    } else if number(first) is .Some(n) {
+        start = std.num.clamp(n / 1000, 0, 60)
+    }
+    if second.starts_with("span ") {
+        let n: str = second[5..second.len()].trim().clone()
+        span = std.num.clamp((number(n) ?? 1000) / 1000, 1, 60)
+    } else if number(second) is .Some(n) {
+        // A negative line counts from the end: span everything.
+        span = if n < 0 { 60 } else { std.num.max(n / 1000 - start, 1) }
+    }
+}
+
+priv fn own_grid(mut s: Style, mut grids: Vec<Grid>) -> u64 {
+    if s.grid == 0 {
+        s.grid = grids.len()
+        grids.push(Grid { columns: [], rows: [], fill: 0, areas: [] })
+    }
+    s.grid
+}
+
+/// The first colour in a `background` value, or that of a gradient.
+priv fn background(value: str, current: u32) -> Option<u32> {
+    let layers = split_top(value, ',')
+    if layers.is_empty() {
+        return .None
+    }
+    let last = layers[layers.len() - 1].clone()
+    let result: u32 = 0
+    // Under a gradient there may be a plain colour, which is what counts.
+    let plain = false
+    for word in split_top(last, ' ') {
+        if color(word, current) is .Some(c) {
+            result = c
+            plain = true
+        } else if !plain && word.contains("gradient(") {
+            let open: u64 = 0
+            while word.byte(open) != '(' {
+                open += 1
+            }
+            let inside: str = word[(open + 1)..(word.len() - 1)].clone()
+            for stop in split_top(inside, ',') {
+                let parts = split_top(stop, ' ')
+                if color(parts[0], current) is .Some(c) {
+                    result = c
+                    break
+                }
+            }
+        }
+    }
+    .Some(result)
+}
+
+/// The colour of a `background` apart from its gradients, or 0.
+priv fn plain_color(value: str, current: u32) -> u32 {
+    let layers = split_top(value, ',')
+    if !layers.is_empty() {
+        for word in split_top(layers[layers.len() - 1], ' ') {
+            if color(word, current) is .Some(c) { return c }
+        }
+    }
+    0
+}
+
+/// Takes the gradients of a value, and a colour for what cannot draw them.
+priv fn shade(mut s: Style, v: str, u: Units, mut doc: dom.Document) {
+    let found = gradients(v, s.color, u)
+    s.gradient = if found.is_empty() { 0 } else { doc.intern(found) }
+    s.under = if found.is_empty() { 0 } else { background(v, s.color) ?? 0 }
+}
+
+/// Applies one declaration. `up` is the parent's style.
+priv fn apply(mut s: Style, up: Style, name: str, value: str, u: Units, mut grids: Vec<Grid>, mut doc: dom.Document) {
+    let v = value.clone()
+    if v == "inherit" {
+        // Only the cases that pages rely on.
+        if name == "color" { s.color = up.color }
+        if name == "background" || name == "background-color" { s.background = up.background }
+        if name == "background" || name == "background-image" {
+            s.gradient = up.gradient
+            s.under = up.under
+        }
+        if name == "text-decoration" { s.underline = up.underline }
+        if name == "width" { s.width = up.width }
+        if name == "width" { s.fit = up.fit }
+        if name == "height" { s.height = up.height }
+        if name == "display" { s.display = up.display }
+        if name == "box-sizing" { s.border_box = up.border_box }
+        if name == "font-family" || name == "font" { s.font.family = up.font.family }
+        if name == "font-family" || name == "font" { s.web = up.web }
+        if name == "font-weight" || name == "font" { s.weight = up.weight }
+        if name == "font-weight" || name == "font" { s.font.bold = up.font.bold }
+        if name == "font-style" || name == "font" { s.font.italic = up.font.italic }
+        if name == "line-height" || name == "font" {
+            s.line = up.line
+            s.line_px = up.line_px
+        }
+        return
+    }
+    if v == "initial" || v == "unset" || v == "revert" || v == "revert-layer" {
+        if name == "color" { s.color = if v == "initial" { 0xFF000000 } else { up.color } }
+        if name == "background" || name == "background-color" { s.background = 0 }
+        if name == "background" || name == "background-image" {
+            s.layer.image = 0
+            s.gradient = 0
+        }
+        if name == "width" { s.width = AUTO }
+        if name == "width" { s.fit = false }
+        if name == "height" { s.height = AUTO }
+        if name == "max-width" { s.max_w = AUTO }
+        if name == "margin" { s.margin = NO_EDGES }
+        if name == "padding" { s.padding = NO_EDGES }
+        if name == "position" { s.position = .Static }
+        if name == "transform" { s.transform = 0 }
+        if name == "z-index" { s.z_auto = true }
+        if name == "float" { s.float = .None }
+        if name == "all" {
+            let keep = s
+            s = inherit(up)
+            s.display = if v == "initial" { .Inline } else { keep.display }
+            s.link = keep.link
+        }
+        return
+    }
+    let first = name.byte(0)
+    if first == 'm' || first == 'p' || first == 'i' || first == 't' || first == 'r' || first == 'b' || first == 'l' {
+        if box_property(mut s, name, v, u) {
+            return
+        }
+    }
+    if name == "display" {
+        s.display = display(v, s.display)
+        s.marker = v == "list-item"
+    } else if name == "box-shadow" {
+        s.shadow = if v == "none" || v.is_empty() { 0 } else { doc.intern(v) }
+    } else if name.starts_with("mask") || name.starts_with("-webkit-mask") {
+        if name.ends_with("mask-image") || name.ends_with("mask") {
+            s.masked = v != "none"
+        }
+        let same = name.replace("-webkit-", "").replace("mask", "background")
+        if same == "background" || same == "background-image" || same == "background-size" || same == "background-position" || same == "background-repeat" {
+            background_property(mut s.mask, same, v, u, mut doc)
+        }
+    } else if name == "color" {
+        if color(v, up.color) is .Some(c) { s.color = c }
+    } else if name == "background-color" {
+        if color(v, s.color) is .Some(c) { s.background = c }
+    } else if name == "background" {
+        shade(mut s, v, u, mut doc)
+        if s.gradient != 0 {
+            s.background = plain_color(v, s.color)
+        } else if background(v, s.color) is .Some(c) {
+            s.background = c
+        }
+        s.sized = false
+        background_property(mut s.layer, name, v, u, mut doc)
+    } else if name == "text-indent" {
+        let far = length(v, u) ?? ZERO
+        s.ghost = far.px <= -400 || far.pct >= 10000 || far.pct <= -10000
+    } else if name == "fill" {
+        s.fill = if v == "none" { 1 } else { color(v, s.color) ?? s.fill }
+    } else if name.starts_with("background-") && name != "background-image" {
+        if name == "background-size" {
+            s.sized = !(v.contains("auto") || v == "cover" || v == "contain" || v == "100%" || v == "100% 100%")
+        }
+        background_property(mut s.layer, name, v, u, mut doc)
+    } else if name == "background-image" {
+        background_property(mut s.layer, name, v, u, mut doc)
+        shade(mut s, v, u, mut doc)
+        if v.contains("gradient(") && s.background == 0 && s.gradient == 0 {
+            if background(v, s.color) is .Some(c) { s.background = c }
+        }
+    } else if name == "font-family" {
+        s.font.family = family(v)
+        s.web = doc.intern(v)
+    } else if name == "font-weight" {
+        s.weight = weight_of(v, up.weight)
+        s.font.bold = s.weight >= 600
+    } else if name == "font-style" {
+        s.font.italic = v == "italic" || v.starts_with("oblique")
+    } else if name == "font" {
+        s.font.bold = false
+        s.weight = 400
+        let list = ""
+        let sized = false
+        s.font.italic = false
+        s.line = -1
+        s.line_px = false
+        for word in split_top(v, ' ') {
+            if sized {
+                list.push(word)
+                list.push(" ")
+                continue
+            }
+            sized = font_size(split_top(word, '/')[0], -1, u) >= 0
+            if word == "bold" || word == "italic" || number(word) is .Some(_) {
+                s.font.bold = s.font.bold || bold(word, false)
+                if word != "italic" { s.weight = weight_of(word, 400) }
+                s.font.italic = s.font.italic || word == "italic"
+            }
+            let halves = split_top(word, '/')
+            if halves.len() == 2 {
+                line_height(mut s, halves[1], u)
+            }
+        }
+        s.font.family = family(list)
+        s.web = doc.intern(list.trim())
+    } else if name == "line-height" {
+        line_height(mut s, v, u)
+    } else if name == "text-align" {
+        s.align = alignment(v)
+    } else if name == "text-decoration-color" {
+        s.line_color = if v == "currentcolor" { 0 } else { color(v, s.color) ?? 0 }
+    } else if name == "filter" {
+        s.filter = if v == "none" { 0 } else { doc.intern(v) }
+    } else if name == "text-decoration" || name == "text-decoration-line" {
+        if name == "text-decoration" {
+            s.line_color = 0
+            for word in split_top(v, ' ') {
+                if word != "currentcolor" && color(word, s.color) is .Some(c) { s.line_color = c }
+            }
+        }
+        if v.contains("underline") {
+            s.underline = true
+        } else if v.contains("none") {
+            s.underline = false
+        }
+    } else if name == "text-transform" {
+        s.upper = v == "uppercase"
+    } else if name == "white-space" || name == "text-wrap" {
+        s.space = if v == "nowrap" { .NoWrap } else if v == "pre" { .Pre } else if v == "pre-wrap" || v == "break-spaces" { .PreWrap } else { .Normal }
+    } else if name == "visibility" {
+        s.visible = v == "visible"
+    } else if name == "opacity" {
+        if number(v) is .Some(n) {
+            if n < 50 { s.visible = false }
+            s.opacity = std.num.clamp(n, 0, 1000)
+        }
+    } else if name == "width" {
+        s.width = length(v, u) ?? AUTO
+        s.fit = v == "fit-content" || v == "max-content" || v == "min-content"
+    } else if name == "height" {
+        s.height = length(v, u) ?? AUTO
+    } else if name == "max-width" {
+        s.max_w = length(v, u) ?? AUTO
+    } else if name == "max-height" {
+        s.max_h = length(v, u) ?? AUTO
+    } else if name == "min-width" {
+        s.min_w = length(v, u) ?? AUTO
+    } else if name == "min-height" {
+        s.min_h = length(v, u) ?? AUTO
+    } else if name == "box-sizing" {
+        s.border_box = v == "border-box"
+    } else if name == "transform" {
+        s.transform = if v == "none" { 0 } else { doc.intern(v) }
+    } else if name == "transform-origin" {
+        s.origin = doc.intern(v)
+    } else if name == "z-index" {
+        let n = number(v)
+        s.z_auto = n is .None
+        s.z = (n ?? 0) / 1000
+    } else if name == "position" {
+        s.position = if v == "absolute" { .Absolute } else if v == "fixed" { .Fixed } else if v == "relative" || v == "sticky" || v == "-webkit-sticky" { .Relative } else { .Static }
+        s.sticky = v == "sticky" || v == "-webkit-sticky"
+    } else if name == "float" {
+        s.float = if v == "left" || v == "inline-start" { .Left } else if v == "right" || v == "inline-end" { .Right } else { .None }
+    } else if name == "clear" {
+        s.clear = if v == "left" { .Left } else if v == "right" { .Right } else if v == "both" { .Both } else { .None }
+    } else if name == "overflow" || name == "overflow-x" || name == "overflow-y" || name == "contain" {
+        if v.contains("hidden") || v.contains("auto") || v.contains("scroll") || v.contains("clip") {
+            s.clip = true
+        }
+    } else if name == "clip" || name == "clip-path" {
+        if v.starts_with("rect(") || v.contains("inset(50%)") || v.contains("inset(100%)") {
+            s.visible = false
+        }
+    } else if name == "vertical-align" {
+        s.middle = v == "middle"
+        // Its own font is about five sixths of the one around it.
+        s.raise = s.raised + if v == "super" || v == "text-top" { s.font.size * 2 / 5 } else if v == "sub" { -s.font.size / 5 } else if length(v, u) is .Some(l) { l.of(s.font.size) } else { 0 }
+    } else if name == "flex-direction" {
+        s.column = v.starts_with("column")
+        s.reverse = v.ends_with("reverse")
+    } else if name == "flex-wrap" {
+        s.wrap = v.starts_with("wrap")
+    } else if name == "flex-flow" {
+        s.column = v.contains("column")
+        s.wrap = v.contains("wrap") && !v.contains("nowrap")
+    } else if name == "justify-content" {
+        s.justify = alignment(v)
+    } else if name == "align-items" {
+        s.items = alignment(v)
+    } else if name == "place-items" {
+        s.items = alignment(v)
+    } else if name == "align-self" {
+        s.self_align = alignment(v)
+    } else if name == "flex-grow" {
+        s.grow = number(v) ?? 0
+    } else if name == "flex-shrink" {
+        s.shrink = number(v) ?? 1000
+    } else if name == "flex-basis" {
+        s.basis = length(v, u) ?? AUTO
+    } else if name == "flex" {
+        flex(mut s, v, u)
+    } else if name == "gap" || name == "grid-gap" {
+        let g = edges(v, NO_EDGES, u)
+        s.gap_row = g.t.px
+        s.gap_col = g.r.px
+    } else if name == "row-gap" || name == "grid-row-gap" {
+        s.gap_row = (length(v, u) ?? ZERO).px
+    } else if name == "column-gap" || name == "grid-column-gap" {
+        s.gap_col = (length(v, u) ?? ZERO).px
+    } else if name == "order" {
+        s.order = (number(v) ?? 0) / 1000
+    } else if name.starts_with("list-style") {
+        s.bullets = if v.contains("none") { 0 } else if v.contains("disclosure-closed") { 5 } else if v.contains("disclosure-open") { 6 } else if v.contains("decimal") { 2 } else if v.contains("circle") { 3 } else if v.contains("square") { 4 } else if v.contains("disc") { 1 } else { std.num.max(s.bullets, 1) }
+    } else if name == "grid-template-columns" || name == "grid-template-rows" {
+        let g = own_grid(mut s, mut grids)
+        let fill: i64 = 0
+        let list = tracks(v, u, mut fill, 0)
+        if name == "grid-template-columns" {
+            grids[g].columns = list
+            grids[g].fill = if v.contains("auto-fill") || v.contains("auto-fit") { std.num.max(fill, 40) } else { 0 }
+        } else {
+            grids[g].rows = list
+        }
+    } else if name == "grid-template-areas" {
+        let g = own_grid(mut s, mut grids)
+        grids[g].areas = areas(v, mut doc)
+    } else if name == "grid-template" || name == "grid" {
+        let halves = split_top(v, '/')
+        if halves.len() == 2 {
+            let g = own_grid(mut s, mut grids)
+            let fill: i64 = 0
+            grids[g].columns = tracks(halves[1], u, mut fill, 0)
+            grids[g].areas = areas(halves[0], mut doc)
+        }
+    } else if name == "grid-area" {
+        if number(v) is .None && !v.contains("/") {
+            s.area = doc.intern(v)
+        }
+    } else if name == "grid-column" {
+        placement(v, mut s.col_start, mut s.col_span)
+    } else if name == "grid-row" {
+        placement(v, mut s.row_start, mut s.row_span)
+    }
+}
+
+priv fn line_height(mut s: Style, v: str, u: Units) {
+    if v == "normal" {
+        s.line = -1
+        s.line_px = false
+    } else if number(v) is .Some(n) {
+        s.line = n / 10
+        s.line_px = false
+    } else if length(v, u) is .Some(l) {
+        s.line = l.of(u.em)
+        s.line_px = true
+    }
+}
+
+priv fn flex(mut s: Style, v: str, u: Units) {
+    if v == "none" {
+        s.grow = 0
+        s.shrink = 0
+        s.basis = AUTO
+        return
+    }
+    if v == "auto" {
+        s.grow = 1000
+        s.shrink = 1000
+        s.basis = AUTO
+        return
+    }
+    s.basis = ZERO
+    s.shrink = 1000
+    let numbers: u64 = 0
+    for word in split_top(v, ' ') {
+        if numbers < 2 && number(word) is .Some(n) {
+            if numbers == 0 { s.grow = n } else { s.shrink = n }
+            numbers += 1
+        } else if length(word, u) is .Some(l) {
+            s.basis = l
+        }
+    }
+}
+
+/// Margins, padding, borders and insets. Returns whether `name` was one.
+priv fn box_property(mut s: Style, name: str, v: str, u: Units) -> bool {
+    if name == "margin" {
+        s.margin = edges(v, s.margin, u)
+    } else if name == "padding" {
+        s.padding = edges(v, s.padding, u)
+    } else if name == "inset" {
+        s.inset = edges(v, s.inset, u)
+    } else if name == "margin-top" || name == "margin-block-start" {
+        s.margin.t = length(v, u) ?? s.margin.t
+    } else if name == "margin-right" || name == "margin-inline-end" {
+        s.margin.r = length(v, u) ?? s.margin.r
+    } else if name == "margin-bottom" || name == "margin-block-end" {
+        s.margin.b = length(v, u) ?? s.margin.b
+    } else if name == "margin-left" || name == "margin-inline-start" {
+        s.margin.l = length(v, u) ?? s.margin.l
+    } else if name == "margin-inline" {
+        let e = edges(v, s.margin, u)
+        s.margin.l = e.t
+        s.margin.r = e.r
+    } else if name == "margin-block" {
+        let e = edges(v, s.margin, u)
+        s.margin.t = e.t
+        s.margin.b = e.r
+    } else if name == "padding-top" || name == "padding-block-start" {
+        s.padding.t = length(v, u) ?? s.padding.t
+    } else if name == "padding-right" || name == "padding-inline-end" {
+        s.padding.r = length(v, u) ?? s.padding.r
+    } else if name == "padding-bottom" || name == "padding-block-end" {
+        s.padding.b = length(v, u) ?? s.padding.b
+    } else if name == "padding-left" || name == "padding-inline-start" {
+        s.padding.l = length(v, u) ?? s.padding.l
+    } else if name == "padding-inline" {
+        let e = edges(v, s.padding, u)
+        s.padding.l = e.t
+        s.padding.r = e.r
+    } else if name == "padding-block" {
+        let e = edges(v, s.padding, u)
+        s.padding.t = e.t
+        s.padding.b = e.r
+    } else if name == "top" {
+        s.inset.t = length(v, u) ?? s.inset.t
+    } else if name == "right" {
+        s.inset.r = length(v, u) ?? s.inset.r
+    } else if name == "bottom" {
+        s.inset.b = length(v, u) ?? s.inset.b
+    } else if name == "left" {
+        s.inset.l = length(v, u) ?? s.inset.l
+    } else if name == "background-clip" || name == "-webkit-background-clip" {
+        s.cut = v == "text"
+    } else if name == "text-overflow" {
+        s.ellipsis = v.contains("ellipsis")
+    } else if name == "border-radius" {
+        let e = edges(v, NO_EDGES, u)
+        // One size for all the corners that are round.
+        let most: i64 = 0
+        s.square = 0
+        let bit: u8 = 1
+        for one in [e.t, e.r, e.b, e.l] {
+            let r = if one.pct > 0 { 999 } else { one.px }
+            most = std.num.max(most, r)
+            if r <= 0 { s.square += bit }
+            bit = if bit < 8 { bit * 2 } else { bit }
+        }
+        s.radius = most
+    } else if name.starts_with("border-") && name.ends_with("-radius") {
+        let bit: u8 = if name == "border-top-left-radius" { 1 } else if name == "border-top-right-radius" { 2 } else if name == "border-bottom-right-radius" { 4 } else { 8 }
+        let one = length(split_top(v, ' ')[0], u) ?? ZERO
+        let r = if one.pct > 0 { 999 } else { one.px }
+        if s.radius <= 0 { s.square = 15 }
+        let was = s.square / bit % 2 == 1
+        if r <= 0 && !was { s.square += bit }
+        if r > 0 {
+            if was { s.square -= bit }
+            s.radius = std.num.max(s.radius, r)
+        }
+    } else if name == "border" {
+        let b = border(v, s.color, u)
+        s.border_t = b
+        s.border_r = b
+        s.border_b = b
+        s.border_l = b
+    } else if name == "border-top" {
+        s.border_t = border(v, s.color, u)
+    } else if name == "border-right" {
+        s.border_r = border(v, s.color, u)
+    } else if name == "border-bottom" {
+        s.border_b = border(v, s.color, u)
+    } else if name == "border-left" {
+        s.border_l = border(v, s.color, u)
+    } else if name == "border-width" {
+        let e = edges(v, NO_EDGES, u)
+        s.border_t.w = e.t.px
+        s.border_r.w = e.r.px
+        s.border_b.w = e.b.px
+        s.border_l.w = e.l.px
+    } else if name == "border-top-width" {
+        s.border_t.w = (length(v, u) ?? ZERO).px
+    } else if name == "border-right-width" {
+        s.border_r.w = (length(v, u) ?? ZERO).px
+    } else if name == "border-bottom-width" {
+        s.border_b.w = (length(v, u) ?? ZERO).px
+    } else if name == "border-left-width" {
+        s.border_l.w = (length(v, u) ?? ZERO).px
+    } else if name == "border-style" {
+        let w = split_top(v, ' ')
+        let n = w.len()
+        if n > 0 {
+            s.border_t.on = border_style(w[0])
+            s.border_r.on = border_style(w[if n > 1 { 1u64 } else { 0u64 }])
+            s.border_b.on = border_style(w[if n > 2 { 2u64 } else { 0u64 }])
+            s.border_l.on = border_style(w[if n > 3 { 3u64 } else if n > 1 { 1u64 } else { 0u64 }])
+        }
+    } else if name == "border-top-style" {
+        s.border_t.on = border_style(v)
+    } else if name == "border-right-style" {
+        s.border_r.on = border_style(v)
+    } else if name == "border-bottom-style" {
+        s.border_b.on = border_style(v)
+    } else if name == "border-left-style" {
+        s.border_l.on = border_style(v)
+    } else if name == "border-color" {
+        let w = split_top(v, ' ')
+        let n = w.len()
+        if n > 0 {
+            s.border_t.color = color(w[0], s.color) ?? s.color
+            s.border_r.color = color(w[if n > 1 { 1u64 } else { 0u64 }], s.color) ?? s.color
+            s.border_b.color = color(w[if n > 2 { 2u64 } else { 0u64 }], s.color) ?? s.color
+            s.border_l.color = color(w[if n > 3 { 3u64 } else if n > 1 { 1u64 } else { 0u64 }], s.color) ?? s.color
+        }
+    } else if name == "border-top-color" {
+        s.border_t.color = color(v, s.color) ?? s.color
+    } else if name == "border-right-color" {
+        s.border_r.color = color(v, s.color) ?? s.color
+    } else if name == "border-bottom-color" {
+        s.border_b.color = color(v, s.color) ?? s.color
+    } else if name == "border-left-color" {
+        s.border_l.color = color(v, s.color) ?? s.color
+    } else {
+        return false
+    }
+    true
+}
+
+/// What a child starts from.
+pub fn inherit(up: Style) -> Style {
+    Style {
+        font: up.font,
+        color: up.color,
+        align: up.align,
+        space: up.space,
+        line: up.line,
+        line_px: up.line_px,
+        upper: up.upper,
+        visible: up.visible,
+        ghost: up.ghost,
+        fill: up.fill,
+        behind: up.behind,
+        weight: up.weight,
+        web: up.web,
+        bullets: up.bullets,
+        underline: up.underline,
+        line_color: up.line_color,
+        link: up.link,
+        dark: up.dark,
+        scope: up.scope,
+        raise: up.raise,
+        raised: up.raise,
+    }
+}
+
+/// HTML attributes that act as styles, weaker than any style sheet.
+priv fn attributes(doc: dom.Document, node: u64) -> Vec<css.Declaration> {
+    let out: Vec<css.Declaration> = []
+    let tag = doc.names[doc.nodes[node].name].clone()
+    let cell = tag == "td" || tag == "th"
+    let sized = cell || tag == "img" || tag == "table" || tag == "input"
+    for a in doc.nodes[node].attrs {
+        let name = doc.names[a.name].clone()
+        let value: str = a.value.trim().clone()
+        let property = ""
+        if (name == "width" && sized) || (name == "height" && sized) {
+            property = name.clone()
+            if !(number(value) is .None) {
+                value.push("px")
+            }
+        } else if name == "bgcolor" {
+            property = "background-color"
+            if value.len() == 6 && color(value, 0) is .None {
+                value = "#$value"
+            }
+        } else if name == "align" && tag != "img" {
+            property = "text-align"
+        } else if name == "color" && tag == "font" {
+            property = "color"
+        }
+        if !property.is_empty() && !value.is_empty() {
+            out.push(css.Declaration { name: property, value: value, important: false })
+        }
+    }
+    out
+}
+
+/// Declarations that apply to one element, weakest first.
+priv fn cascade(doc: dom.Document, rules: Rules, node: u64) -> Vec<css.Declaration> {
+    let hits = matching(doc, rules, node, "")
+    let out: Vec<css.Declaration> = []
+    let presented = false
+    for important in [false, true] {
+        for h in hits {
+            if !important && !presented && h.rule >= rules.own {
+                presented = true
+                for d in attributes(doc, node) {
+                    out.push(d.clone())
+                }
+            }
+            for d in rules.list[h.rule].declarations {
+                if d.important == important {
+                    out.push(d.clone())
+                }
+            }
+        }
+        if !important && !presented {
+            for d in attributes(doc, node) {
+                out.push(d.clone())
+            }
+        }
+        if doc.attr(node, "style") is .Some(inline) {
+            for d in css.parse_declarations(inline) {
+                if d.important == important {
+                    out.push(d.clone())
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Declarations for generated content, weakest first.
+priv fn generated(doc: dom.Document, rules: Rules, node: u64, side: str) -> Vec<css.Declaration> {
+    let out: Vec<css.Declaration> = []
+    let hits = matching(doc, rules, node, side)
+    if hits.is_empty() {
+        return out
+    }
+    for important in [false, true] {
+        for h in hits {
+            for d in rules.list[h.rule].declarations {
+                if d.important == important {
+                    out.push(d.clone())
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The text of a `content` value, or `None` if nothing is generated.
+priv fn content_text(doc: dom.Document, node: u64, value: str) -> Option<str> {
+    if value.is_empty() || value == "none" || value == "normal" {
+        return .None
+    }
+    let out = ""
+    let name = false
+    for t in css.tokenize(value) {
+        if t.kind is .String {
+            out.push(t.value)
+        } else if t.kind is .Delim && t.value == "/" {
+            break
+        } else if t.kind is .Function {
+            name = t.value == "attr"
+        } else if t.kind is .Ident {
+            if name { out.push(doc.attr(node, t.value) ?? "") }
+            if t.value == "open-quote" || t.value == "close-quote" { out.push("\"") }
+            name = false
+        }
+    }
+    .Some(out)
+}
+
+priv fn in_flow(s: Style) -> bool {
+    !(s.display is .None) && !(s.position is .Absolute) && !(s.position is .Fixed) && s.float is .None
+}
+
+/// Whether an element sits on lines of text instead of taking its own space.
+pub fn is_inline(s: Style) -> bool {
+    s.display is .Inline || s.display is .InlineBlock || s.display is .InlineFlex || s.display is .Contents
+}
+
+/// `over` on top of `under`, which is opaque.
+pub fn mixed(over: u32, under: u32) -> u32 {
+    let a = over / 16777216
+    if a == 255 {
+        return over
+    }
+    let out: u32 = 0xFF000000
+    let unit: u32 = 1
+    for _ in 0..3u64 {
+        out += (over / unit % 256 * a + under / unit % 256 * (255 - a)) / 255 * unit
+        unit = std.num.min(unit, 65536) * if unit < 65536 { 256 } else { 1 }
+    }
+    out
+}
+
+/// Whether its box is painted, with a colour or a picture.
+pub fn fills(s: Style) -> bool {
+    s.visible && (s.background >= 0x01000000 || s.layer.image != 0 || s.gradient != 0 || s.shadow != 0)
+}
+
+/// `value` with each `light-dark(a, b)` changed for the one that applies.
+priv fn one_scheme(value: str, dark: bool) -> str {
+    let out = ""
+    let first = true
+    for part in value.split("light-dark(") {
+        if first {
+            out.push(part)
+            first = false
+            continue
+        }
+        let depth: u64 = 0
+        let end = part.len()
+        for i in 0..part.len() {
+            if part.byte(i) == '(' {
+                depth += 1
+            } else if part.byte(i) == ')' {
+                if depth == 0 {
+                    end = i
+                    break
+                }
+                depth -= 1
+            }
+        }
+        let both = split_top(part[0..end], ',')
+        if both.len() == 2 {
+            out.push(both[if dark { 1u64 } else { 0u64 }].trim())
+        }
+        out.push(part[std.num.min(end + 1, part.len())..part.len()])
+    }
+    out.trim().clone()
+}
+
+/// Works out a style from its declarations. `top` is for the `html` element.
+priv fn work_out(mut s: Style, up: Style, list: Vec<css.Declaration>, width: i64, top: bool, mut root_size: i64, mut dark: bool, mut scopes: Vec<Scope>, mut grids: Vec<Grid>, mut doc: dom.Document) {
+    // Custom properties first: everything else may use them.
+    let own = Scope { parent: s.scope, names: [], values: [] }
+    for d in list {
+        if d.name.starts_with("--") {
+            let seen = false
+            for i in 0..own.names.len() {
+                if own.names[i] == d.name {
+                    own.values[i] = d.value.clone()
+                    seen = true
+                }
+            }
+            if !seen {
+                own.names.push(d.name.clone())
+                own.values.push(d.value.clone())
+            }
+        }
+    }
+    if !own.names.is_empty() {
+        s.scope = scopes.len()
+        scopes.push(move own)
+    }
+    // Then what other values are relative to.
+    let u = Units { em: up.font.size, root: root_size, vw: width, vh: 700 }
+    for d in list {
+        if d.name == "font-size" || d.name == "font" || d.name == "color-scheme" {
+            let .Some(v) = substitute(d.value, scopes, s.scope, 0) else { continue }
+            if d.name == "font-size" {
+                s.font.size = font_size(v, up.font.size, u)
+            } else if d.name == "font" {
+                for word in split_top(v, ' ') {
+                    let size = split_top(word, '/')[0].clone()
+                    if length(size, u) is .Some(l) {
+                        if !l.auto && l != ZERO {
+                            s.font.size = l.of(up.font.size)
+                            break
+                        }
+                    }
+                }
+            } else {
+                s.dark = v.contains("dark")
+                if s.dark && top {
+                    s.color = 0xFFFFFFFF
+                    dark = true
+                }
+            }
+        }
+    }
+    if top {
+        root_size = s.font.size
+    }
+    u.em = s.font.size
+    u.root = root_size
+    for color_pass in [true, false] {
+        for d in list {
+            if d.name.starts_with("--") || (d.name == "color") != color_pass {
+                continue
+            }
+            let .Some(v) = substitute(d.value, scopes, s.scope, 0) else { continue }
+            let value: str = if v.contains("light-dark(") { one_scheme(v, s.dark) } else { v.trim().clone() }
+                apply(mut s, up, d.name, value, u, mut grids, mut doc)
+        }
+    }
+    // The usual blue of links cannot be read on a dark page.
+    if s.dark && s.color == 0xFF0000EE {
+        s.color = 0xFF9E9EFF
+    }
+    if s.sized { s.gradient = 0 }
+    if s.gradient != 0 && (s.cut || s.masked) {
+        // It would show through the letters or a picture: one colour for all.
+        if s.background < 0x01000000 { s.background = s.under }
+        s.gradient = 0
+    }
+    if s.mask.image != 0 {
+        // The colour shows through the picture.
+        s.tint = s.background
+        s.layer = s.mask
+    }
+    if s.masked {
+        s.background = 0
+        if s.mask.image == 0 { s.layer.image = 0 }
+    }
+    if s.cut {
+        if s.background >= 0x01000000 { s.color = s.background }
+        s.background = 0
+        s.layer.image = 0
+    }
+    if s.background >= 0x01000000 {
+        s.behind = mixed(s.background, s.behind)
+    } else if top && s.dark {
+        s.behind = 0xFF121212
+    }
+    if s.gradient != 0 { s.behind = mixed(s.under, s.behind) }
+    // `position:relative;top:-.5em`, the other usual way to raise notes.
+    if s.position is .Relative && !s.sticky && s.display is .Inline && !s.inset.t.auto {
+        s.raise -= s.inset.t.of(0)
+    }
+    // Items of a flex or grid box, floats and absolute boxes are blocks.
+    let item = up.display is .Flex | .InlineFlex | .Grid
+    if item || !(s.float is .None) || s.position is .Absolute | .Fixed {
+        s.in_line = !item && s.display is .Inline | .InlineBlock | .InlineFlex
+        if s.display is .Inline | .InlineBlock { s.display = .Block }
+        if s.display is .InlineFlex { s.display = .Flex }
+    }
+    if item {
+        s.float = .None
+    }
+}
+
+/// Computes every style. `sheets` are the page's style sheets, in order.
+pub fn prepare(move doc: dom.Document, sheets: Vec<str>, width: i64) -> Page {
+    let rules = Rules { list: [], own: 0, by_key: Map.new() }
+    file(mut rules, css.parse_for(BROWSER_CSS, width))
+    rules.own = rules.list.len()
+    let faces: Vec<Face> = []
+    for text in sheets {
+        let sheet = css.parse_for(text, width)
+        for f in sheet.faces {
+            if face_from(f) is .Some(face) { faces.push(face.clone()) }
+        }
+        file(mut rules, sheet)
+    }
+    // What was generated the last time, if this is not the first.
+    for i in 1..doc.nodes.len() {
+        if doc.nodes[i].kind is .Element && doc.nodes[i].parent != dom.NONE && doc.name_of(i) == "::generated" { doc.detach(i) }
+    }
+    let count = doc.nodes.len()
+    let styles: Vec<Style> = []
+    styles.reserve(count)
+    for _ in 0..count {
+        styles.push(Style {})
+    }
+    let grids: Vec<Grid> = [Grid { columns: [], rows: [], fill: 0, areas: [] }]
+    let scopes: Vec<Scope> = [Scope { parent: 0, names: [], values: [] }]
+    let root_size: i64 = 16
+    let canvas: u32 = 0
+    // `<meta name=color-scheme content="light dark">`: the screen is dark.
+    let dark = false
+    for m in doc.query_all(0, "meta") {
+        if lower(doc.attr(m, "name") ?? "") == "color-scheme" && (doc.attr(m, "content") ?? "").contains("dark") {
+            dark = true
+        }
+    }
+    // Generated content, its element, and whether it goes first.
+    let extra: Vec<u64> = []
+    let owners: Vec<u64> = []
+    let fronts: Vec<bool> = []
+    let node = doc.next_in_tree(0, 0)
+    while node != dom.NONE {
+        if doc.nodes[node].kind is .Element {
+            let up = styles[doc.nodes[node].parent]
+            let s = inherit(up)
+            let tag = doc.names[doc.nodes[node].name].clone()
+            if tag == "a" && !(doc.attr(node, "href") is .None) {
+                s.link = node
+            }
+            if tag == "html" && dark {
+                s.dark = true
+                s.color = 0xFFFFFFFF
+            }
+            if up.display is .None {
+                s.display = .None
+                styles[node] = s
+                node = doc.next_in_tree(0, node)
+                continue
+            }
+            let list = cascade(doc, rules, node)
+            work_out(mut s, up, list, width, tag == "html", mut root_size, mut dark, mut scopes, mut grids, mut doc)
+            if (tag == "html" || tag == "body") && canvas < 0x01000000 {
+                canvas = if s.background >= 0x01000000 || s.gradient == 0 { s.background } else { s.under }
+            }
+            if tag == "input" || tag == "textarea" {
+                let own = generated(doc, rules, node, "?")
+                if !own.is_empty() {
+                    let g = inherit(s)
+                    g.color = 0
+                    work_out(mut g, s, own, width, false, mut root_size, mut dark, mut scopes, mut grids, mut doc)
+                    s.hint = if g.color == 0 { 0 } else { mixed(g.color, s.behind) }
+                    s.hint_italic = g.font.italic
+                }
+            }
+            if s.marker {
+                let own = generated(doc, rules, node, "!")
+                if !own.is_empty() {
+                    let g = inherit(s)
+                    work_out(mut g, s, own, width, false, mut root_size, mut dark, mut scopes, mut grids, mut doc)
+                    s.mark_color = g.color
+                    for d in own {
+                        if d.name == "content" {
+                            let value = substitute(d.value, scopes, s.scope, 0) ?? ""
+                            if value.trim() == "none" { s.marker = false }
+                            if content_text(doc, node, value.trim()) is .Some(text) {
+                                // Without words there is no marker.
+                                s.marker = !text.is_empty()
+                                s.mark_text = if text.is_empty() { 0 } else { doc.intern(text) }
+                            }
+                        }
+                    }
+                }
+            }
+            // The triangle of a box that opens is part of its first line.
+            let sign = if s.marker && s.bullets == 5 { "\u{25BA} " } else if s.marker && s.bullets == 6 { "\u{25BC} " } else { "" }
+            if !sign.is_empty() { s.marker = false }
+            styles[node] = s
+            let whole = tag == "img" || tag == "input" || tag == "svg" || tag == "br" || tag == "textarea" || tag == "select" || tag == "video" || tag == "iframe" || tag == "head"
+            if !whole && !(s.display is .None) {
+                for side in ["<", ">"] {
+                    let own = generated(doc, rules, node, side)
+                    let content = ""
+                    for d in own {
+                        if d.name == "content" { content = substitute(d.value, scopes, s.scope, 0) ?? "" }
+                    }
+                    let .Some(text) = content_text(doc, node, content.trim()) else { continue }
+                    let g = inherit(s)
+                    work_out(mut g, s, own, width, false, mut root_size, mut dark, mut scopes, mut grids, mut doc)
+                    if g.display is .None {
+                        continue
+                    }
+                    let made = doc.create_element("::generated")
+                    styles.push(g)
+                    extra.push(made)
+                    owners.push(node)
+                    fronts.push(side == "<")
+                    if !text.is_empty() {
+                        let letters = doc.create_text(text)
+                        styles.push(Style {})
+                        try { doc.append_child(made, letters)? } catch { dom.HierarchyError { .. } => {} }
+                    }
+                }
+            }
+            if !sign.is_empty() {
+                let made = doc.create_element("::generated")
+                styles.push(inherit(s))
+                extra.push(made)
+                owners.push(node)
+                fronts.push(true)
+                let letters = doc.create_text(sign)
+                styles.push(Style {})
+                try { doc.append_child(made, letters)? } catch { dom.HierarchyError { .. } => {} }
+            }
+        }
+        node = doc.next_in_tree(0, node)
+    }
+    // Only now, so that selectors never saw them.
+    for k in 0..extra.len() {
+        let first = if fronts[k] { doc.nodes[owners[k]].first_child } else { dom.NONE }
+        try { doc.insert_before(owners[k], extra[k], first)? } catch { dom.HierarchyError { .. } => {} }
+    }
+    // An inline element holding a block behaves as a block.
+    let i = doc.nodes.len()
+    while i > 1 {
+        i -= 1
+        let parent = doc.nodes[i].parent
+        if doc.nodes[i].kind is .Element && parent != 0 && parent != dom.NONE && styles[parent].display is .Inline {
+            if in_flow(styles[i]) && !is_inline(styles[i]) {
+                styles[parent].display = .Block
+            }
+        }
+    }
+    if canvas < 0x01000000 {
+        canvas = if dark { 0xFF121212 } else { 0xFFFFFFFF }
+    }
+    choose_faces(mut styles, faces, doc)
+    Page { doc: doc, styles: styles, grids: grids, media: [], canvas: canvas, faces: faces }
+}

@@ -1,0 +1,1142 @@
+namespace motor
+
+// The top of the window: tabs where the title bar would be, the toolbar with
+// the address, the bar of bookmarks, and what they do. The order is the one
+// people know from other browsers; the black, the red line of the current tab
+// and the logo are Isora's.
+
+/// Height of the tabs.
+const STRIP: i64 = 39
+/// Where the tabs start, after the button that lists them.
+const TABS_X: i64 = 44
+const TAB_WIDTH: i64 = 235
+const TAB_LEAST: i64 = 44
+/// A tab that is pinned only shows its icon.
+const PIN_WIDTH: i64 = 42
+/// Room for minimize, maximize and close.
+const BUTTONS: i64 = 138
+const BUTTON: i64 = 46
+/// Height of the bar of bookmarks.
+const SHELF: i64 = 33
+
+const INK: u32 = 0xFF000000
+const TOOLBAR: u32 = 0xFF111113
+const FIELD: u32 = 0xFF1C1C1F
+const RAISED: u32 = 0xFF1B1B1E
+const LIT: u32 = 0xFF2A2A2E
+const TEXT: u32 = 0xFFF3F0EE
+const SOFT: u32 = 0xFFC0BBBD
+const FAINT: u32 = 0xFF948E93
+const ACCENT: u32 = 0xFFE5323A
+/// What is selected in the address, and addresses in the list under it.
+const CHOSEN: u32 = 0xFF8E1A20
+const LINKED: u32 = 0xFFFF9A9E
+/// Thin lines around the address and between the bar and the page.
+const EDGE: u32 = 0xFF2B2B2F
+
+// The parts of the bar. Tab `i` is `TABS + i`, its closing cross `CROSSES + i`,
+// the sign of its sound `SOUNDS + i`.
+const NOTHING: u64 = 0
+const BACK: u64 = 1
+const AHEAD: u64 = 2
+const RELOAD: u64 = 3
+const ADDRESS: u64 = 4
+const STAR: u64 = 5
+const MENU: u64 = 7
+const TAB_LIST: u64 = 8
+const PLUS: u64 = 9
+const PUZZLE: u64 = 10
+const HOUSE: u64 = 11
+const LOADS: u64 = 12
+const SITE: u64 = 13
+/// The rest of the bookmarks, when they do not fit.
+const MORE: u64 = 14
+const KEPT: u64 = 15
+const TABS: u64 = 1000
+const CROSSES: u64 = 2000
+const SOUNDS: u64 = 3000
+/// `CHIPS + i` is one of `State.chips`.
+const CHIPS: u64 = 4000
+
+/// Message that asks for one of the commands below. `heard.blood` sends some.
+const COMMAND: u32 = 0x8003
+const NEW_TAB: u64 = 1
+const CLOSE_TAB: u64 = 2
+const NEXT_TAB: u64 = 3
+const PREVIOUS_TAB: u64 = 4
+const REOPEN_TAB: u64 = 5
+const FOCUS_ADDRESS: u64 = 6
+const TOGGLE_MARK: u64 = 7
+const GO_HOME: u64 = 8
+const QUIT: u64 = 9
+const SWAP_ENGINE: u64 = 11
+const DOWNLOADS: u64 = 12
+const LAST_TAB: u64 = 13
+const HISTORY: u64 = 14
+const ADD_EXTENSION: u64 = 15
+const FULL_ON: u64 = 20
+const FULL_OFF: u64 = 21
+/// The window came forward, or was moved.
+const CAME_FORWARD: u64 = 22
+const MOVED: u64 = 23
+const TOGGLE_FULL: u64 = 24
+/// An extension was downloaded, or there is something to say about one.
+const EXTENSION_READY: u64 = 25
+/// A download went on.
+const LOADS_NEWS: u64 = 26
+const NEW_WINDOW: u64 = 30
+const INCOGNITO: u64 = 31
+const TOGGLE_SHELF: u64 = 32
+const BOOKMARKS: u64 = 33
+const CLEARING: u64 = 34
+const LIST_TABS: u64 = 35
+const MAIN_MENU: u64 = 36
+const TASKS: u64 = 37
+const SOURCE: u64 = 38
+/// From here to 46 the page has to do it, and only Chromium can.
+const FIND: u64 = 40
+const PRINT: u64 = 41
+const SAVE: u64 = 42
+const TOOLS: u64 = 43
+const LARGER: u64 = 44
+const SMALLER: u64 = 45
+const USUAL_SIZE: u64 = 46
+const SETTINGS: u64 = 47
+const EXTENSIONS: u64 = 48
+const COPY_ADDRESS: u64 = 49
+const CUT: u64 = 50
+const COPY_IT: u64 = 51
+const PASTE: u64 = 52
+const PASTE_AND_GO: u64 = 53
+const SELECT_ALL: u64 = 54
+const GO_BACK: u64 = 55
+const GO_AHEAD: u64 = 56
+const RELOAD_IT: u64 = 57
+/// `OPEN_MARK + i` opens a favorite, `SHOW_TAB + i` shows a tab. There may be
+/// thousands of favorites, so nothing comes after them.
+const OPEN_MARK: u64 = 1000000
+const SHOW_TAB: u64 = 3000
+/// `EXTENSION + 8 * i + what` does something with extension `i`.
+const EXTENSION: u64 = 4000
+/// `OFFERED + i` opens `State.offered[i]` here, `OFFERED_TAB + i` in a tab behind,
+/// `COPIED + i` copies it, `REOPENED + i` opens a closed tab again.
+const OFFERED: u64 = 5000
+const OFFERED_TAB: u64 = 5200
+const COPIED: u64 = 5400
+const REOPENED: u64 = 5600
+/// The mouse is on a line of the list under the address, or picked it.
+const OVER_LINE: u64 = 6000
+const TAKE_LINE: u64 = 6100
+/// `TAB_DOES + 8 * i + what` does something with tab `i`.
+const TAB_DOES: u64 = 7000
+const NEXT_TO: u64 = 0
+const RELOAD_TAB: u64 = 1
+const TWIN: u64 = 2
+const PIN: u64 = 3
+const SILENCE: u64 = 4
+const CLOSE_IT: u64 = 5
+const CLOSE_OTHERS: u64 = 6
+const CLOSE_RIGHT: u64 = 7
+
+// ---- Where things are ----
+
+priv fn pins(s: State) -> u64 {
+    let n: u64 = 0
+    for t in s.tabs {
+        if t.pinned { n += 1 }
+    }
+    n
+}
+
+/// Room for the tabs that are not pinned.
+priv fn tab_room(s: State) -> i64 {
+    std.num.max(s.w - TABS_X - BUTTONS - 80 - pins(s).to_i64() * PIN_WIDTH, TAB_LEAST)
+}
+
+priv fn tab_width(s: State, i: u64) -> i64 {
+    let pinned = pins(s)
+    if i < pinned {
+        return PIN_WIDTH
+    }
+    std.num.clamp(tab_room(s) / std.num.max((s.tabs.len() - pinned).to_i64(), 1), TAB_LEAST, TAB_WIDTH)
+}
+
+/// The first tab in view after the pinned ones: with too many, the ones around
+/// the current stay.
+priv fn first_tab(s: State) -> u64 {
+    let pinned = pins(s)
+    let fit = std.num.max((tab_room(s) / tab_width(s, pinned)).to_u64(), 1)
+    if s.at >= pinned + fit { s.at + 1 - fit } else { pinned }
+}
+
+/// One past the last tab in view.
+priv fn last_tab(s: State) -> u64 {
+    std.num.min(first_tab(s) + std.num.max((tab_room(s) / tab_width(s, pins(s))).to_u64(), 1), s.tabs.len())
+}
+
+priv fn in_view(s: State, i: u64) -> bool {
+    i < pins(s) || (i >= first_tab(s) && i < last_tab(s))
+}
+
+priv fn tab_x(s: State, i: u64) -> i64 {
+    let pinned = pins(s)
+    if i < pinned {
+        return TABS_X + i.to_i64() * PIN_WIDTH
+    }
+    TABS_X + pinned.to_i64() * PIN_WIDTH + (i - first_tab(s)).to_i64() * tab_width(s, i)
+}
+
+/// Where the bar can be used to drag the window.
+priv fn tabs_end(s: State) -> i64 {
+    let shown = (last_tab(s) - first_tab(s)).to_i64()
+    TABS_X + pins(s).to_i64() * PIN_WIDTH + shown * tab_width(s, pins(s)) + 40
+}
+
+/// Whether tab `i` has room for its cross.
+priv fn has_cross(s: State, i: u64) -> bool {
+    !s.tabs[i].pinned && (i == s.at || tab_width(s, i) >= 90)
+}
+
+/// The tab at a point of the tabs, or how many there are.
+priv fn tab_at(s: State, x: i64) -> u64 {
+    for i in 0..s.tabs.len() {
+        if in_view(s, i) {
+            let left = tab_x(s, i)
+            if x >= left && x < left + tab_width(s, i) {
+                return i
+            }
+        }
+    }
+    s.tabs.len()
+}
+
+priv fn address_x(s: State) -> i64 {
+    if s.house { 150 } else { 114 }
+}
+
+/// Where the buttons at the right of the address start.
+priv fn tools_x(s: State) -> i64 {
+    s.w - 116 - if s.loads > 0 { 36 } else { 0 } - if s.private { 104 } else { 0 }
+}
+
+priv fn address_w(s: State) -> i64 {
+    std.num.max(tools_x(s) - address_x(s) - 8, 60)
+}
+
+/// Whether the bookmarks have their bar under the address.
+priv fn has_shelf(s: State) -> bool {
+    !s.marks.is_empty() && (s.shelf || s.tabs[s.at].loaded.url == HOME)
+}
+
+/// Height of everything above the page.
+pub fn bar_height(s: State) -> i64 {
+    if has_shelf(s) { BAR + SHELF } else { BAR }
+}
+
+/// What is at a point of the bar.
+pub fn bar_part(s: State, x: i64, y: i64) -> u64 {
+    if y < STRIP {
+        if x < TABS_X - 4 {
+            return TAB_LIST
+        }
+        let i = tab_at(s, x)
+        if i < s.tabs.len() {
+            let right = tab_x(s, i) + tab_width(s, i)
+            if has_cross(s, i) && x >= right - 28 { return CROSSES + i }
+            if s.tabs[i].sound > 0 && has_cross(s, i) && x >= right - 50 { return SOUNDS + i }
+            return TABS + i
+        }
+        return if x >= TABS_X && x < tabs_end(s) { PLUS } else { NOTHING }
+    }
+    if y >= BAR {
+        for i in 0..s.chips.len() {
+            if x >= s.chips[i].x && x < s.chips[i].x + s.chips[i].w {
+                return CHIPS + i
+            }
+        }
+        return if s.chips.len() < s.shelved && x >= s.w - 36 { MORE } else { NOTHING }
+    }
+    let left = address_x(s)
+    let right = left + address_w(s)
+    if x < 38 { return BACK }
+    if x < 74 { return AHEAD }
+    if x < 110 { return RELOAD }
+    if x < left - 4 { return if s.house { HOUSE } else { NOTHING } }
+    if x < left + 34 { return SITE }
+    if x >= right - 34 && x < right { return STAR }
+    if x < right { return ADDRESS }
+    if x >= s.w - 40 { return MENU }
+    if x >= s.w - 76 { return PUZZLE }
+    if x >= s.w - 112 { return KEPT }
+    if s.loads > 0 && x >= s.w - 148 { return LOADS }
+    NOTHING
+}
+
+// ---- Drawing ----
+
+/// An icon of Windows' own font, centred on a point.
+priv fn icon(dc: u64, glyph: str, x: i64, y: i64, size: i64, color: u32) needs { Gdi } {
+    label(dc, glyph, x - size / 2, y + size / 2, size, color, true)
+}
+
+priv fn tool(s: State, part: u64, glyph: str, x: i64, on: bool) needs { Gdi } {
+    if s.over == part && on {
+        pill(s.dc, LIT, x - 16, STRIP + 4, 32, 32, 7)
+    }
+    icon(s.dc, glyph, x, STRIP + 20, 16, if on { TEXT } else { 0xFF5E5A60 })
+}
+
+/// A picture at its size in the bar.
+priv fn small_picture(dc: u64, p: Picture, x: i64, y: i64) needs { Gdi } {
+    let source = Gdi.create_dc(0)
+    let old = Gdi.select(source, p.bitmap)
+    let _ = Gdi.blend(dc, point(x), point(y), 16, 16, source, 0, 0, p.w.to_i32(), p.h.to_i32(), 0x01FF0000)
+    let _ = Gdi.select(source, old)
+    let _ = Gdi.delete_dc(source)
+}
+
+/// The kept icon of a site, or a globe.
+priv fn site_picture(s: State, dc: u64, url: str, x: i64, y: i64) needs { Gdi } {
+    let host = host_of(url)
+    for p in s.icons {
+        if p.url == host && p.bitmap != 0 {
+            small_picture(dc, p, x, y)
+            return
+        }
+    }
+    icon(dc, "\u{E774}", x + 8, y + 8, 14, SOFT)
+}
+
+/// Text that ends where its place does.
+priv fn cut_label(dc: u64, text: str, x: i64, y: i64, w: i64, size: i64, color: u32) needs { Gdi } {
+    let state = Gdi.save(dc)
+    let _ = Gdi.clip(dc, point(x), 0, point(x + w), 32000)
+    label(dc, text, x, y, size, color, false)
+    let _ = Gdi.restore(dc, state)
+}
+
+/// Like `cut_label`, but text that does not fit fades into what is `under` it.
+priv fn faded_label(dc: u64, text: str, x: i64, y: i64, w: i64, size: i64, under: u32, color: u32) needs { Gdi } {
+    cut_label(dc, text, x, y, w, size, color)
+    if label_width(text, size) > w {
+        let soft = std.num.min(w, 22)
+        draw_fade(dc, under, point(x + w - soft), point(y - size), point(soft), point(size + 6))
+    }
+}
+
+/// Joins the foot of the current tab to the toolbar with a small curve: the
+/// square at `x` is filled, and a circle at `hole` taken out of it.
+priv fn flare(dc: u64, x: i64, hole: i64) needs { Gdi } {
+    let state = Gdi.save(dc)
+    let _ = Gdi.clip(dc, point(x), point(STRIP - 8), point(x + 8), point(STRIP))
+    fill(dc, TOOLBAR, x, STRIP - 8, 8, 8)
+    pill(dc, INK, hole, STRIP - 16, 16, 16, 8)
+    let _ = Gdi.restore(dc, state)
+}
+
+priv fn draw_tab(s: State, i: u64) needs { Gdi } {
+    let x = tab_x(s, i)
+    let w = tab_width(s, i)
+    let current = i == s.at
+    let over = s.over == TABS + i || s.over == CROSSES + i || s.over == SOUNDS + i
+    if current {
+        pill(s.dc, TOOLBAR, x, 5, w, STRIP + 12, 10)
+        flare(s.dc, x - 8, x - 16)
+        flare(s.dc, x + w, x + w)
+        pill(s.dc, ACCENT, x + 12, 5, w - 24, 2, 1)
+    } else if over {
+        pill(s.dc, RAISED, x + 2, 6, w - 4, 29, 8)
+    } else if i + 1 != s.at && s.over != TABS + i + 1 {
+        fill(s.dc, 0xFF343438, x + w - 1, 13, 1, 14)
+    }
+    if s.tabs[i].loaded.url.starts_with("blood:") {
+        Gdi.logo(s.dc, point(x + 12), 12, 16)
+    } else if s.tabs[i].icon.is_empty() {
+        icon(s.dc, "\u{E774}", x + 20, 20, 14, SOFT)
+    } else {
+        small_picture(s.dc, s.tabs[i].icon[0], x + 12, 12)
+    }
+    let sound = s.tabs[i].sound
+    if s.tabs[i].pinned {
+        if sound > 0 {
+            icon(s.dc, if sound == 2 { "\u{E74F}" } else { "\u{E767}" }, x + 32, 11, 9, TEXT)
+        }
+        return
+    }
+    let cross = has_cross(s, i)
+    let room = w - 36 - if cross { 30 } else { 6 } - if sound > 0 { 20 } else { 0 }
+    if room > 8 {
+        let under = if current { TOOLBAR } else if over { RAISED } else { INK }
+        faded_label(s.dc, word(s.tabs[i].title), x + 36, 24, room, 12, under, if current { TEXT } else { SOFT })
+    }
+    if sound > 0 && w >= 66 {
+        icon(s.dc, if sound == 2 { "\u{E74F}" } else { "\u{E767}" }, x + w - if cross { 37 } else { 16 }, 20, 12, if s.over == SOUNDS + i { TEXT } else { SOFT })
+    }
+    if cross {
+        if s.over == CROSSES + i {
+            pill(s.dc, LIT, x + w - 28, 10, 20, 20, 5)
+        }
+        icon(s.dc, "\u{E8BB}", x + w - 18, 20, 9, if current { TEXT } else { SOFT })
+    }
+}
+
+priv fn draw_buttons(s: State) needs { Gdi } {
+    let over = (s.frame % 4).to_i64()
+    if over > 0 {
+        fill(s.dc, if over == 3 { 0xFFC42B1C } else { LIT }, s.w - BUTTON * (4 - over), 0, BUTTON, STRIP)
+    }
+    icon(s.dc, "\u{E921}", s.w - BUTTON * 2 - 23, 20, 10, TEXT)
+    icon(s.dc, if s.frame >= 4 { "\u{E923}" } else { "\u{E922}" }, s.w - BUTTON - 23, 20, 10, TEXT)
+    icon(s.dc, "\u{E8BB}", s.w - 23, 20, 10, TEXT)
+}
+
+/// The address without what everybody knows, and the server brighter than the
+/// rest, as in Chrome.
+priv fn draw_address(s: State, x: i64, y: i64, w: i64) needs { Gdi } {
+    let url = seen_url(s.tabs[s.at].loaded.url)
+    let start: u64 = if url.starts_with("https://") { 8 } else if url.starts_with("http://") { 7 } else { 0 }
+    if url[start..url.len()].starts_with("www.") {
+        start += 4
+    }
+    let end = start
+    if start > 0 {
+        while end < url.len() && url.byte(end) != '/' && url.byte(end) != '?' && url.byte(end) != '#' {
+            end += 1
+        }
+    } else {
+        end = url.len()
+    }
+    let host: str = url[start..end].clone()
+    // More would not fit in any window, and measuring it takes time.
+    let last = std.num.min(url.len(), end + 300)
+    while last < url.len() && url.byte(last) >= 128 && url.byte(last) < 192 {
+        last += 1
+    }
+    let rest: str = url[end..last].clone()
+    cut_label(s.dc, host, x, y, w, 14, TEXT)
+    let used = label_width(host, 14)
+    if rest != "/" && used < w {
+        cut_label(s.dc, rest, x + used, y, w - used, 14, FAINT)
+    }
+}
+
+/// How an address is shown: the browser's own pages have a name of their own.
+pub fn seen_url(url: str) -> str {
+    if url.starts_with("blood:") { "isora://${url[6..url.len()]}" } else { url.clone() }
+}
+
+/// The server of an address, without `www.`.
+pub fn host_of(url: str) -> str {
+    let start: u64 = if url.starts_with("https://") { 8 } else if url.starts_with("http://") { 7 } else { 0 }
+    if url[start..url.len()].starts_with("www.") {
+        start += 4
+    }
+    let end = start
+    while end < url.len() && url.byte(end) != '/' && url.byte(end) != '?' && url.byte(end) != '#' && url.byte(end) != ':' {
+        end += 1
+    }
+    url[start..end].clone()
+}
+
+priv fn draw_shelf(s: State) needs { Gdi } {
+    fill(s.dc, TOOLBAR, 0, BAR, s.w, SHELF)
+    for i in 0..s.chips.len() {
+        let chip = s.chips[i]
+        if s.over == CHIPS + i {
+            pill(s.dc, LIT, chip.x, BAR + 1, chip.w, 26, 6)
+        }
+        if chip.url.is_empty() {
+            icon(s.dc, "\u{E8B7}", chip.x + 17, BAR + 14, 15, SOFT)
+        } else {
+            site_picture(s, s.dc, chip.url, chip.x + 9, BAR + 6)
+        }
+        cut_label(s.dc, chip.label, chip.x + 31, BAR + 19, chip.w - 39, 12, TEXT)
+    }
+    if s.chips.len() < s.shelved {
+        if s.over == MORE {
+            pill(s.dc, LIT, s.w - 34, BAR + 1, 28, 26, 6)
+        }
+        label(s.dc, "»", s.w - 25, BAR + 19, 15, TEXT, false)
+    }
+}
+
+pub fn draw_bar(s: State) needs { Gdi } {
+    fill(s.dc, INK, 0, 0, s.w, STRIP)
+    pill(s.dc, if s.over == TAB_LIST { LIT } else { RAISED }, 7, 6, 28, 28, 7)
+    icon(s.dc, "\u{E70D}", 21, 20, 10, TEXT)
+    for i in 0..s.tabs.len() {
+        if i != s.at && in_view(s, i) {
+            draw_tab(s, i)
+        }
+    }
+    draw_tab(s, s.at)
+    let plus = tabs_end(s) - 20
+    if s.over == PLUS {
+        pill(s.dc, LIT, plus - 14, 6, 28, 28, 7)
+    }
+    icon(s.dc, "\u{E710}", plus, 20, 13, TEXT)
+    draw_buttons(s)
+
+    fill(s.dc, TOOLBAR, 0, STRIP, s.w, BAR - STRIP)
+    tool(s, BACK, "\u{E72B}", 20, !s.tabs[s.at].back.is_empty() || s.tabs[s.at].web != 0)
+    tool(s, AHEAD, "\u{E72A}", 56, s.can_go_ahead)
+    tool(s, RELOAD, if s.tabs[s.at].loading { "\u{E711}" } else { "\u{E72C}" }, 92, true)
+    if s.house {
+        tool(s, HOUSE, "\u{E80F}", 128, true)
+    }
+    if s.private {
+        pill(s.dc, 0xFF4A171B, tools_x(s) - 2, STRIP + 6, 98, 28, 14)
+        icon(s.dc, "\u{E727}", tools_x(s) + 14, STRIP + 20, 13, TEXT)
+        cut_label(s.dc, word("Incógnito"), tools_x(s) + 27, STRIP + 24, 66, 12, TEXT)
+    }
+    if s.loads > 0 {
+        tool(s, LOADS, "\u{E896}", s.w - 130, true)
+        if s.loads <= 100 {
+            fill(s.dc, 0xFF5A555C, s.w - 140, STRIP + 33, 20, 3)
+            fill(s.dc, ACCENT, s.w - 140, STRIP + 33, 20 * s.loads.to_i64() / 100, 3)
+        }
+    }
+    tool(s, KEPT, "\u{E728}", s.w - 94, true)
+    tool(s, PUZZLE, "\u{EA86}", s.w - 58, true)
+    tool(s, MENU, "\u{E712}", s.w - 22, true)
+
+    let x = address_x(s)
+    let w = address_w(s)
+    let y = STRIP + 3
+    let editing = s.focus is .Address
+    pill(s.dc, if s.over == ADDRESS && !editing { 0xFF242428 } else { FIELD }, x, y, w, 34, 17)
+    if editing {
+        ring(s.dc, ACCENT, x, y, w, 34, 17, 2)
+    } else {
+        ring(s.dc, EDGE, x, y, w, 34, 17, 1)
+    }
+    let url = s.tabs[s.at].loaded.url.clone()
+    let home = url == HOME
+    if s.over == SITE && !editing {
+        pill(s.dc, LIT, x + 5, y + 5, 24, 24, 12)
+    }
+    // The closed lock of old is now the sign of what the site may do; one
+    // without a secure connection is the one that says so.
+    let sign = if editing || home { "\u{E721}" } else if url.starts_with("http://") { "\u{E7BA}" } else if url.starts_with("blood:") { "\u{E946}" } else { "\u{E9E9}" }
+    icon(s.dc, sign, x + 17, y + 17, 13, if url.starts_with("http://") && !editing { LINKED } else { SOFT })
+    let left = x + 36
+    let room = w - 36 - 38
+    if editing {
+        let wide_text = label_width(s.text, 14)
+        let state = Gdi.save(s.dc)
+        let _ = Gdi.clip(s.dc, point(left), 0, point(left + room), BAR.to_i32())
+        // The place of the next letter stays in view.
+        let caret = label_width(s.text[0..s.caret].clone(), 14)
+        let from = left - std.num.max(caret - room + 4, 0)
+        if s.all && !s.text.is_empty() {
+            fill(s.dc, CHOSEN, from, y + 7, wide_text, 20)
+        }
+        label(s.dc, s.text, from, y + 22, 14, TEXT, false)
+        if !s.hint.is_empty() {
+            fill(s.dc, CHOSEN, from + wide_text, y + 7, label_width(s.hint, 14), 20)
+            label(s.dc, s.hint, from + wide_text, y + 22, 14, TEXT, false)
+        }
+        fill(s.dc, TEXT, from + caret, y + 8, 1, 18)
+        let _ = Gdi.restore(s.dc, state)
+        if s.text.is_empty() {
+            cut_label(s.dc, word_with("Busca en {0} o escribe una URL", s.search_name), left + 4, y + 22, room, 14, FAINT)
+        }
+    } else if home {
+        cut_label(s.dc, word_with("Busca en {0} o escribe una URL", s.search_name), left, y + 22, room, 14, FAINT)
+    } else {
+        draw_address(s, left, y + 22, room)
+    }
+    if !home && !url.starts_with("blood:") {
+        if s.over == STAR {
+            pill(s.dc, LIT, x + w - 31, y + 4, 26, 26, 13)
+        }
+        let kept = mark_of(s, url) < s.marks.len()
+        icon(s.dc, if kept { "\u{E735}" } else { "\u{E734}" }, x + w - 18, y + 17, 15, if kept { ACCENT } else { SOFT })
+    }
+    if has_shelf(s) {
+        draw_shelf(s)
+    }
+    fill(s.dc, EDGE, 0, bar_height(s) - 1, s.w, 1)
+    if s.tabs[s.at].loading {
+        fill(s.dc, ACCENT, 0, bar_height(s) - 2, s.w, 2)
+    }
+}
+
+// ---- Icons ----
+
+/// The address of a page's icon, or "".
+pub fn icon_address(l: Loaded, whole: bool) -> str {
+    let .Some(u) = parse_url(l.url) else { return "" }
+    if l.url == HOME {
+        return ""
+    }
+    if !whole {
+        for link in l.page.doc.query_all(0, "link") {
+            let rel = page.lower(l.page.doc.attr(link, "rel") ?? "")
+            let href = l.page.doc.attr(link, "href") ?? ""
+            if (rel == "icon" || rel == "shortcut icon") && !page.lower(href).contains(".svg") {
+                let target = resolve(l.url, href)
+                if !target.is_empty() {
+                    return target
+                }
+            }
+        }
+    }
+    let scheme = if u.secure { "https" } else { "http" }
+    "$scheme://${u.host}:${u.port}/favicon.ico"
+}
+
+/// Starts downloading the icon of a tab if it is another one.
+priv fn want_icon(session: u64, window: u64, mut t: Tab) needs { Bridge, Gdi } {
+    let url = icon_address(t.loaded, t.web != 0)
+    if url == t.icon_url {
+        return
+    }
+    if t.icon_fetch != 0 {
+        Bridge.end_fetch(t.icon_fetch)
+        t.icon_fetch = 0
+    }
+    drop_icon(mut t)
+    t.icon_url = url.clone()
+    if !url.is_empty() {
+        // Twice its size at 100 %, so that it is sharp on scaled screens.
+        t.icon_fetch = fetch(session, [url], 32, window)
+    }
+}
+
+priv fn drop_icon(mut t: Tab) needs { Gdi } {
+    for p in t.icon {
+        let _ = Gdi.delete(p.bitmap)
+    }
+    t.icon.clear()
+}
+
+/// Lets go of the icon of a site, because there is a new one.
+priv fn forget_picture(mut s: State, host: str) needs { Gdi } {
+    for i in 0..s.icons.len() {
+        if s.icons[i].url == host {
+            if s.icons[i].bitmap != 0 {
+                let _ = Gdi.delete(s.icons[i].bitmap)
+            }
+            let _ = try s.icons.remove(i)
+            return
+        }
+    }
+}
+
+/// Reads the kept icon of a site, so that it can be drawn.
+priv fn need_picture(mut s: State, url: str) needs { Gdi, User } {
+    let host = host_of(url)
+    for p in s.icons {
+        if p.url == host {
+            return
+        }
+    }
+    let bytes: Vec<u8> = []
+    room(mut bytes, 8192)
+    let n = User.kept_icon(std.bytes.of_str(url), url.len(), mut bytes.items.slice_mut(0, 8192), 8192)
+    let none = Picture { url: host.clone(), bitmap: 0, w: 0, h: 0, natural_w: 0, natural_h: 0, opaque: false }
+    s.icons.push(picture(bytes, n, host) ?? none)
+}
+
+/// Takes the icons that have arrived.
+priv fn take_icons(mut s: State) needs { Bridge, Gdi, User } {
+    for i in 0..s.tabs.len() {
+        let from = s.tabs[i].icon_fetch
+        if from == 0 {
+            continue
+        }
+        let got = Bridge.fetched(from, 0)
+        if got == 0 {
+            continue
+        }
+        let size = got % 4294967296
+        if size > 0 {
+            let buffer: Vec<u8> = []
+            take(from, size, mut buffer)
+            if picture(buffer, size, s.tabs[i].icon_url) is .Some(new) {
+                s.tabs[i].icon.push(new.clone())
+                s.bar = true
+                let page_url = s.tabs[i].loaded.url.clone()
+                User.keep_icon(std.bytes.of_str(page_url), page_url.len(), buffer.items.slice(0, size), size)
+                forget_picture(mut s, host_of(page_url))
+            }
+        }
+        Bridge.end_fetch(from)
+        s.tabs[i].icon_fetch = 0
+    }
+}
+
+// ---- Tabs ----
+
+priv fn empty_tab(session: u64) -> Tab needs { WinHttp, Bridge } {
+    Tab { loaded: load(session, HOME, 1200), web: 0, layout: page.Layout { items: [], reach: [], fields: [], height: 0 }, scroll: 0, back: [], ahead: [], title: "Nueva pestaña", pinned: false, sound: 0, icon: [], icon_url: "", icon_fetch: 0,
+        target: 0, kept: 0, kept_url: "", kept_title: "", mind: new_mind(0), kept_mind: new_mind(0), told_url: "", told_title: "", kept_told_url: "", kept_told_title: "", opener: 0, loading: false, dropped: false, coming: 0, coming_url: "", coming_how: 0 }
+}
+
+/// Frees what a tab holds.
+priv fn end_tab(mut t: Tab) needs { Bridge, Gdi, Player, Web } {
+    if t.web != 0 {
+        close_page(t.web)
+        t.web = 0
+    }
+    drop_kept(mut t)
+    end_coming(mut t)
+    if t.icon_fetch != 0 {
+        Bridge.end_fetch(t.icon_fetch)
+        t.icon_fetch = 0
+    }
+    drop_icon(mut t)
+    unload(mut t.loaded)
+}
+
+priv fn leave_full(mut s: State) needs { User, Web } {
+    if s.full {
+        s.full = false
+        if s.tabs[s.at].web != 0 {
+            run_in(s.tabs[s.at].web, LEAVE_FULL)
+        }
+        User.full(s.window, 0)
+    }
+}
+
+/// Puts the current tab to rest. Its sound goes on.
+priv fn rest(mut s: State) needs { User, Web } {
+    leave_full(mut s)
+    if s.tabs[s.at].web != 0 {
+        let _ = Web.keys_to(s.window)
+        sleep_web(mut s.tabs[s.at].mind, s.tabs[s.at].web, true)
+    }
+    // `wake` lays the page out again.
+    s.tabs[s.at].layout = page.Layout { items: [], reach: [], fields: [], height: 0 }
+}
+
+/// Brings the current tab to the window, whose size may have changed.
+priv fn wake(mut s: State) needs { User, Web, page.Fonts } {
+    if s.tabs[s.at].web != 0 {
+        fit_page(s.tabs[s.at].web, bar_pixels(s))
+        sleep_web(mut s.tabs[s.at].mind, s.tabs[s.at].web, false)
+    }
+    s.focus = .None
+    s.over = NOTHING
+    s.hint = ""
+    named(mut s, s.tabs[s.at].title.clone())
+    relayout(mut s)
+    focus_page(s)
+}
+
+priv fn show_tab(mut s: State, i: u64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    if i < s.tabs.len() && i != s.at {
+        rest(mut s)
+        s.at = i
+        wake(mut s)
+        restore(mut s)
+    }
+}
+
+/// Opens a tab and shows it. `whole` uses `Web` whatever the site is.
+priv fn new_tab(mut s: State, url: str, whole: bool) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    rest(mut s)
+    s.tabs.push(empty_tab(s.session))
+    s.at = s.tabs.len() - 1
+    wake(mut s)
+    if url == HOME {
+        s.focus = .Address
+        edit(mut s, "")
+        s.all = false
+    } else {
+        visit(mut s, url, whole, STAY)
+    }
+}
+
+/// Opens a tab without leaving the current one.
+priv fn open_behind(mut s: State, url: str) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let here = s.at
+    new_tab(mut s, url, false)
+    show_tab(mut s, here)
+}
+
+/// Closes a tab; the window goes with the last one.
+priv fn close_tab(mut s: State, i: u64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    if i >= s.tabs.len() {
+        return
+    }
+    if s.tabs.len() == 1 {
+        User.close(s.window)
+        return
+    }
+    if i == s.at {
+        leave_full(mut s)
+    }
+    s.drag = false
+    let opener = s.tabs[i].opener
+    if web_page(s.tabs[i].loaded.url) {
+        s.closed.push(s.tabs[i].loaded.url.clone())
+    }
+    end_tab(mut s.tabs[i])
+    let _ = try s.tabs.remove(i)
+    let current = i == s.at
+    if s.at > i || s.at == s.tabs.len() {
+        s.at -= 1
+    }
+    s.over = NOTHING
+    s.bar = true
+    if current {
+        // Back to the page that opened it.
+        if opener != 0 && tab_of(s, opener) < s.tabs.len() {
+            s.at = tab_of(s, opener)
+        }
+        wake(mut s)
+        restore(mut s)
+    }
+}
+
+// ---- Favorites ----
+
+priv fn mark_of(s: State, url: str) -> u64 {
+    // Each time the bar is drawn, and there may be thousands.
+    let n = url.len()
+    for i in 0..s.marks.len() {
+        if s.marks[i].len() > n && s.marks[i].byte(n) == 9 && s.marks[i].starts_with(url) {
+            return i
+        }
+    }
+    s.marks.len()
+}
+
+/// Fills `out` with the favorites. Returns false if there may be some that
+/// could not be read: writing then would lose them.
+priv fn read_marks(hidden: bool, mut out: Vec<str>) -> bool needs { User } {
+    let bytes: Vec<u8> = []
+    let have: u64 = 16384
+    room(mut bytes, have)
+    let n = User.read_marks(if hidden { 1 } else { 0 }, mut bytes.items.slice_mut(0, have), have)
+    if n > 16777216 {
+        return false
+    }
+    if n > have {
+        have = n
+        room(mut bytes, have)
+        n = User.read_marks(if hidden { 1 } else { 0 }, mut bytes.items.slice_mut(0, have), have)
+        if n > have {
+            return false
+        }
+    }
+    for line in text_of(bytes, n).split("\n") {
+        if line.contains("\t") {
+            out.push(line.clone())
+        }
+    }
+    true
+}
+/// Reads the favorites again: another window or our own page may have changed
+/// them. Returns whether they can be written.
+priv fn renew_marks(mut s: State) -> bool needs { User } {
+    s.marks.clear()
+    s.marks_ok = read_marks(s.hidden, mut s.marks)
+    s.bar = true
+    s.marks_ok
+}
+
+/// Adds the page to the favorites, or takes it out.
+priv fn toggle_mark(mut s: State) needs { User } {
+    let url = s.tabs[s.at].loaded.url.clone()
+    if !web_page(url) || !renew_marks(mut s) {
+        return
+    }
+    let i = mark_of(s, url)
+    if i < s.marks.len() {
+        let _ = try s.marks.remove(i)
+    } else {
+        let title = s.tabs[s.at].title.replace("\t", " ").replace("\n", " ")
+        s.marks.push("$url\t$title")
+    }
+    let text = ""
+    for line in s.marks {
+        text.push(line)
+        text.push("\n")
+    }
+    let _ = User.write_marks(if s.hidden { 1 } else { 0 }, std.bytes.of_str(text), text.len())
+}
+
+/// The name of a favorite, and its folder or "".
+priv fn mark_name(line: str) -> str {
+    let parts = line.split("\t")
+    if parts[1].is_empty() { parts[0].clone() } else { parts[1].clone() }
+}
+
+priv fn mark_folder(line: str) -> str {
+    let parts = line.split("\t")
+    if parts.len() > 2 { parts[2].clone() } else { "" }
+}
+
+priv fn folders(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for m in s.marks {
+        let folder = mark_folder(m)
+        let known = folder.is_empty()
+        for f in out {
+            if f == folder { known = true }
+        }
+        if !known {
+            out.push(folder)
+        }
+    }
+    out
+}
+
+/// Decides which bookmarks fit in their bar, and where.
+priv fn place_chips(mut s: State) needs { Gdi, User } {
+    s.chips.clear()
+    s.shelved = 0
+    if !has_shelf(s) {
+        return
+    }
+    // In the order of the user, each folder where its first page is.
+    let shown: Vec<str> = []
+    let x: i64 = 8
+    for i in 0..s.marks.len() {
+        let folder = mark_folder(s.marks[i])
+        if is_among(shown, folder) {
+            continue
+        }
+        let label = brief(if folder.is_empty() { mark_name(s.marks[i]) } else { folder }, 24)
+        let w = std.num.min(label_width(label, 12), 150) + 41
+        s.shelved += 1
+        if x + w > s.w - 40 {
+            // The rest does not matter: there may be thousands.
+            return
+        }
+        let url: str = if folder.is_empty() { s.marks[i].split("\t")[0].clone() } else { "" }
+        if folder.is_empty() {
+            need_picture(mut s, url)
+        } else {
+            shown.push(folder)
+        }
+        s.chips.push(Chip { x: x, w: w, label: label, url: url, mark: i })
+        x += w + 2
+    }
+}
+
+priv fn is_among(all: Vec<str>, one: str) -> bool {
+    for a in all {
+        if a == one { return true }
+    }
+    false
+}
+
+// ---- What the bar does ----
+
+/// Shows a menu under the bar and returns the line picked, from 1, or 0.
+priv fn menu(s: State, lines: str, x: i64, y: i64, left: bool) -> u64 needs { User } {
+    // The checks never put anything on the screen.
+    if s.hidden {
+        return 0
+    }
+    User.menu(s.window, std.bytes.of_str(lines), lines.len(), point(x * s.dpi / 96), point(y * s.dpi / 96), if left { 1 } else { 0 }).to_u64()
+}
+
+/// At most `most` characters, for a line of a menu.
+priv fn brief(text: str, most: u64) -> str {
+    let line = text.replace("\t", " ").replace("\n", " ")
+    if line.is_empty() {
+        return "Sin título"
+    }
+    let n: u64 = 0
+    for i in 0..line.len() {
+        // Bytes 128 to 191 continue a character.
+        if line.byte(i) < 128 || line.byte(i) >= 192 {
+            if n == most {
+                let start: str = line[0..i].clone()
+                return "$start…"
+            }
+            n += 1
+        }
+    }
+    line
+}
+/// Does one of the commands listed at the top.
+priv fn obey(mut s: State, what: u64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let count = s.tabs.len()
+    if what >= OPEN_MARK {
+        if what - OPEN_MARK < s.marks.len() {
+            go(mut s, s.marks[what - OPEN_MARK].split("\t")[0].clone())
+        }
+    } else if what >= TAB_DOES {
+        do_with_tab(mut s, (what - TAB_DOES) / 8, (what - TAB_DOES) % 8)
+    } else if what >= OFFERED {
+        take_offer(mut s, what)
+    } else if what >= NEW_WINDOW && what <= RELOAD_IT {
+        obey_more(mut s, what)
+    } else if what == LOADS_NEWS {
+        s.loads = User.loads()
+        s.bar = true
+        renew_page(mut s, "blood:descargas")
+    } else if what == NEW_TAB {
+        new_tab(mut s, HOME, false)
+    } else if what == CLOSE_TAB {
+        close_tab(mut s, s.at)
+    } else if what == NEXT_TAB {
+        show_tab(mut s, (s.at + 1) % count)
+    } else if what == PREVIOUS_TAB {
+        show_tab(mut s, (s.at + count - 1) % count)
+    } else if what == REOPEN_TAB {
+        if !s.closed.is_empty() {
+            let url = s.closed[s.closed.len() - 1].clone()
+            s.closed.truncate(s.closed.len() - 1)
+            new_tab(mut s, url, false)
+        }
+    } else if what == FOCUS_ADDRESS {
+        if s.tabs[s.at].web != 0 {
+            let _ = Web.keys_to(s.window)
+        }
+        s.focus = .Address
+        edit(mut s, if s.tabs[s.at].loaded.url == HOME { "" } else { seen_url(s.tabs[s.at].loaded.url) })
+        s.all = true
+        s.dirty = true
+        expect_web(s)
+    } else if what == TOGGLE_MARK {
+        toggle_mark(mut s)
+    } else if what == GO_HOME {
+        go(mut s, HOME)
+    } else if what == SWAP_ENGINE {
+        let url = s.tabs[s.at].loaded.url.clone()
+        if web_page(url) && !video_site(url) {
+            let _ = engine_for(s.hidden, url, true)
+            visit(mut s, url, false, STAY)
+        }
+    } else if what == DOWNLOADS {
+        open_own(mut s, "blood:descargas")
+    } else if what == HISTORY {
+        open_own(mut s, "blood:historial")
+    } else if what == LAST_TAB {
+        show_tab(mut s, count - 1)
+    } else if what == CAME_FORWARD {
+        let _ = renew_marks(mut s)
+        focus_page(s)
+    } else if what == MOVED {
+        if s.tabs[s.at].web != 0 {
+            page_moved(s.tabs[s.at].web)
+        }
+    } else if what == TOGGLE_FULL {
+        obey(mut s, if s.full { FULL_OFF } else { FULL_ON })
+    } else if what == QUIT {
+        User.close(s.window)
+    } else if what == FULL_ON && s.tabs[s.at].web != 0 {
+        s.full = true
+        User.full(s.window, 1)
+        fit_page(s.tabs[s.at].web, 0)
+    } else if what == FULL_OFF && s.full {
+        s.full = false
+        User.full(s.window, 0)
+        fit_page(s.tabs[s.at].web, bar_pixels(s))
+        s.dirty = true
+    } else if what == ADD_EXTENSION {
+        add_extension(s, s.tabs[s.at].loaded.url)
+    } else if what == EXTENSION_READY {
+        ready_extensions(s)
+        renew_page(mut s, "blood:extensiones")
+        renew_page(mut s, "blood:importar")
+    } else if what >= EXTENSION {
+        use_extension(mut s, (what - EXTENSION) / 8, (what - EXTENSION) % 8)
+    } else if what >= SHOW_TAB {
+        show_tab(mut s, what - SHOW_TAB)
+    }
+}
+
+priv fn click_bar(mut s: State, part: u64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    if part == ADDRESS || (part == SITE && (s.focus is .Address || s.tabs[s.at].loaded.url == HOME)) {
+        // A second click stops selecting all.
+        if s.focus is .Address {
+            s.all = !s.all
+        } else {
+            obey(mut s, FOCUS_ADDRESS)
+        }
+        return
+    }
+    s.focus = .None
+    if part == BACK {
+        go_back(mut s)
+    } else if part == AHEAD {
+        go_ahead(mut s)
+    } else if part == RELOAD {
+        reload(mut s)
+    } else if part == HOUSE {
+        go(mut s, HOME)
+    } else if part == SITE {
+        site_menu(mut s)
+    } else if part == STAR {
+        toggle_mark(mut s)
+    } else if part == LOADS {
+        obey(mut s, DOWNLOADS)
+    } else if part == KEPT {
+        marks_menu(mut s)
+    } else if part == PUZZLE {
+        extensions_menu(mut s)
+    } else if part == MENU {
+        main_menu(mut s)
+    } else if part == TAB_LIST {
+        tabs_menu(mut s)
+    } else if part == PLUS {
+        obey(mut s, NEW_TAB)
+    } else if part == MORE {
+        more_marks_menu(mut s)
+    } else if part >= CHIPS {
+        let chip = s.chips[part - CHIPS].clone()
+        if chip.url.is_empty() {
+            folder_menu(mut s, chip.label, chip.x)
+        } else if User.key(17) < 0 {
+            open_behind(mut s, chip.url)
+        } else {
+            go(mut s, chip.url)
+        }
+    } else if part >= SOUNDS {
+        do_with_tab(mut s, part - SOUNDS, SILENCE)
+    } else if part >= CROSSES {
+        close_tab(mut s, part - CROSSES)
+    } else if part >= TABS {
+        show_tab(mut s, part - TABS)
+        s.drag = true
+        User.hold(s.window, 1)
+    }
+}
+
+/// Moves the tab that is being dragged to where the mouse is.
+priv fn drag_tab(mut s: State, x: i64) needs { WinHttp, Bridge } {
+    let to = tab_at(s, x)
+    if to >= s.tabs.len() || to == s.at || s.tabs[to].pinned != s.tabs[s.at].pinned {
+        return
+    }
+    move_tab(mut s, s.at, to)
+    s.at = to
+}
+
+priv fn move_tab(mut s: State, from: u64, to: u64) needs { WinHttp, Bridge } {
+    let t = s.tabs.remove(from) ?? empty_tab(s.session)
+    let _ = try s.tabs.insert(to, move t)
+    s.bar = true
+}
+
+/// The middle button closes the tab, or opens the link in a tab behind.
+priv fn middle_click(mut s: State, x: i64, y: i64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    if y < bar_height(s) {
+        let part = bar_part(s, x, y)
+        if part >= CHIPS {
+            let url = s.chips[part - CHIPS].url.clone()
+            if !url.is_empty() {
+                open_behind(mut s, url)
+            }
+        } else if part >= TABS {
+            close_tab(mut s, part % 1000)
+        }
+        return
+    }
+    let link = link_at(s, x, y - bar_height(s) + s.tabs[s.at].scroll)
+    if link != 0 {
+        let href = s.tabs[s.at].loaded.page.doc.attr(link, "href") ?? ""
+        let url = unwrap_redirect(resolve(s.tabs[s.at].loaded.url, href.trim()))
+        if !url.is_empty() {
+            open_behind(mut s, url)
+        }
+    }
+}

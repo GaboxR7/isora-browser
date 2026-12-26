@@ -1,0 +1,143 @@
+namespace motor
+
+// The list under the address while it is typed: what it would do, and the
+// pages of the history and the bookmarks with those words. `drop.rs` shows it
+// in a small window of its own, over Chromium's page.
+
+const LINE: i64 = 38
+const MOST_LINES: u64 = 8
+
+pub struct Line {
+    /// 0 from the history, 1 from the bookmarks, 2 a search, 3 an address.
+    kind: u64
+    url: str
+    title: str
+}
+
+/// Looks again for what is typed.
+priv fn list_lines(mut s: State) needs { Gdi, User } {
+    s.lines.clear()
+    s.line = 0
+    s.line_over = MOST_LINES
+    s.wrote = s.text.clone()
+    if s.text.trim().is_empty() {
+        hide_list(mut s)
+        return
+    }
+    let first = meant(s, "${s.text}${s.hint}")
+    let search = first.starts_with(s.search)
+    s.lines.push(Line { kind: if search { 2 } else { 3 }, url: first.clone(), title: if search { s.text.clone() } else { "${s.text}${s.hint}" } })
+    let bytes: Vec<u8> = []
+    room(mut bytes, 32768)
+    let n = User.matching(std.bytes.of_str(s.text), s.text.len(), 7, mut bytes.items.slice_mut(0, 32768), 32768)
+    for l in text_of(bytes, n).split("\n") {
+        let parts = l.split("\t")
+        if parts.len() >= 3 && short_url(parts[1]) == short_url(first) {
+            // The first line already leads there: it only gains a name.
+            need_picture(mut s, parts[1])
+            s.lines[0].kind = if parts[0] == "1" { 1 } else { 0 }
+            if !parts[2].is_empty() {
+                s.lines[0].title = parts[2].clone()
+            }
+        } else if parts.len() >= 3 && s.lines.len() < MOST_LINES {
+            need_picture(mut s, parts[1])
+            s.lines.push(Line { kind: if parts[0] == "1" { 1 } else { 0 }, url: parts[1].clone(), title: if parts[2].is_empty() { parts[1].clone() } else { parts[2].clone() } })
+        }
+    }
+    if s.lines.len() == 1 && !search {
+        s.lines.push(Line { kind: 2, url: "${s.search}${encode_query(s.text)}", title: s.text.clone() })
+    }
+    draw_list(mut s)
+}
+
+priv fn hide_list(mut s: State) needs { User } {
+    if s.listing {
+        s.listing = false
+        User.drop(s.window, 0, 0, 0, 0, 0, 1)
+    }
+    s.lines.clear()
+}
+
+/// The next line up or down, whose address goes to the box.
+priv fn move_line(mut s: State, down: bool) needs { Gdi, User } {
+    let n = s.lines.len()
+    if n == 0 {
+        return
+    }
+    s.line = if down { (s.line + 1) % n } else { (s.line + n - 1) % n }
+    s.hint = ""
+    s.all = false
+    s.text = if s.line == 0 { s.wrote.clone() } else if s.lines[s.line].kind == 2 { s.lines[s.line].title.clone() } else { s.lines[s.line].url.clone() }
+    s.caret = s.text.len()
+    s.bar = true
+    draw_list(mut s)
+}
+
+priv fn draw_list(mut s: State) needs { Gdi, User } {
+    let w = address_w(s) * s.dpi / 96
+    let line = LINE * s.dpi / 96
+    if s.list_dc == 0 {
+        s.list_dc = Gdi.create_dc(0)
+    }
+    if s.list_w != w || s.list_dpi != s.dpi {
+        let made = canvas(w, line * MOST_LINES.to_i64())
+        if made == 0 {
+            return
+        }
+        let _ = Gdi.select(s.list_dc, made)
+        if s.list_bitmap != 0 {
+            let _ = Gdi.delete(s.list_bitmap)
+        }
+        s.list_bitmap = made
+        s.list_w = w
+        s.list_dpi = s.dpi
+        magnify(s.list_dc, s.dpi)
+    }
+    let dc = s.list_dc
+    let wide = address_w(s)
+    let _ = Gdi.back_mode(dc, 1)
+    fill(dc, TOOLBAR, 0, 0, wide + 2, LINE * MOST_LINES.to_i64() + 2)
+    for i in 0..s.lines.len() {
+        let y = LINE * i.to_i64()
+        if i == s.line {
+            pill(dc, LIT, 4, y + 2, wide - 8, LINE - 4, 6)
+            pill(dc, ACCENT, 4, y + 11, 3, LINE - 22, 1)
+        } else if i == s.line_over {
+            pill(dc, 0xFF242428, 4, y + 2, wide - 8, LINE - 4, 6)
+        }
+        let l = s.lines[i]
+        if l.kind == 2 {
+            icon(dc, "\u{E721}", 18, y + 19, 14, SOFT)
+        } else {
+            site_picture(s, dc, l.url, 10, y + 11)
+        }
+        let title = brief(l.title, 90)
+        cut_label(dc, title, 40, y + 24, wide - 80, 14, TEXT)
+        let used = 40 + label_width(title, 14)
+        let more = if l.kind == 2 { word_with(" - Buscar en {0}", s.search_name) } else if l.kind == 3 { "" } else { " - ${brief(short_url(l.url), 120)}" }
+        if used < wide - 90 {
+            cut_label(dc, more, used, y + 24, wide - 44 - used, 14, if l.kind == 2 { FAINT } else { LINKED })
+        }
+        if l.kind == 1 {
+            icon(dc, "\u{E735}", wide - 20, y + 19, 12, SOFT)
+        }
+    }
+    s.listing = true
+    User.drop(s.window, dc, point(address_x(s) * s.dpi / 96), point((BAR + 1) * s.dpi / 96), point(w), point(line * s.lines.len().to_i64()), point(line))
+}
+
+/// An address without what everybody knows.
+pub fn short_url(url: str) -> str {
+    let start: u64 = if url.starts_with("https://") { 8 } else if url.starts_with("http://") { 7 } else { 0 }
+    if url[start..url.len()].starts_with("www.") {
+        start += 4
+    }
+    let end = if url.ends_with("/") && url.len() > start { url.len() - 1 } else { url.len() }
+    url[start..end].clone()
+}
+
+test "addresses in the list" {
+    assert short_url("https://www.a.com/") == "a.com" && short_url("http://a.com/b") == "a.com/b" && short_url("https://") == ""
+    assert host_of("https://www.a.com:443/x") == "a.com" && host_of("nada") == "nada"
+    assert seen_url("blood:historial") == "isora://historial" && seen_url("https://a.b/") == "https://a.b/"
+}

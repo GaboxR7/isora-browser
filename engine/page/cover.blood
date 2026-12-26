@@ -1,0 +1,106 @@
+// How much of each pixel a shape covers: smooth corners, turned boxes and the
+// blur of shadows.
+
+namespace page
+
+/// `color` with only `part` of its strength, premultiplied.
+pub fn faded(color: u32, part: f32) -> u32 {
+    let a = (color >> 24).to_f32() / 255.0 * std.f32.clamp(part, 0.0, 1.0)
+    let r = ((color >> 16 & 255).to_f32() * a + 0.5).to_u32()
+    let g = ((color >> 8 & 255).to_f32() * a + 0.5).to_u32()
+    let b = ((color & 255).to_f32() * a + 0.5).to_u32()
+    ((a * 255.0 + 0.5).to_u32() << 24) | (r << 16) | (g << 8) | b
+}
+
+/// How much of a pixel lies in a rounded box of `w` by `h`, shrunk by `inset`.
+pub fn cover(px: i64, py: i64, w: i64, h: i64, radius: f32, inset: f32) -> f32 {
+    let r = std.f32.max(radius - inset, 0.0)
+    let x = std.f32.abs(px.to_f32() + 0.5 - w.to_f32() / 2.0) - (w.to_f32() / 2.0 - inset) + r
+    let y = std.f32.abs(py.to_f32() + 0.5 - h.to_f32() / 2.0) - (h.to_f32() / 2.0 - inset) + r
+    let out = if x > 0.0 && y > 0.0 { std.f32.hypot(x, y) } else { std.f32.max(x, y) }
+    std.f32.clamp(0.5 - (out - r), 0.0, 1.0)
+}
+
+/// Which quarter of a box a pixel is in: 1 top left, 2 top right, 4 bottom
+/// right and 8 bottom left.
+pub fn quarter_of(x: i64, y: i64, w: i64, h: i64) -> i64 {
+    if 2 * y < h {
+        if 2 * x < w { 1 } else { 2 }
+    } else if 2 * x < w { 8 } else { 4 }
+}
+
+/// How much of the pixel around `x`, `y` a shape of four straight sides covers.
+pub fn inside(corners: Vec<Dot>, x: f32, y: f32) -> f32 {
+    let area: f32 = 0.0
+    for i in 0..4u64 {
+        let p = corners[i]
+        let q = corners[(i + 1) % 4]
+        area += p.x * q.y - q.x * p.y
+    }
+    let way: f32 = if area < 0.0 { -1.0 } else { 1.0 }
+    let out: f32 = 1.0
+    for i in 0..4u64 {
+        let p = corners[i]
+        let q = corners[(i + 1) % 4]
+        let dx = q.x - p.x
+        let dy = q.y - p.y
+        let long = std.f32.hypot(dx, dy)
+        if long > 0.0 {
+            let away = (dx * (y - p.y) - dy * (x - p.x)) / long * way
+            out = std.f32.min(out, std.f32.clamp(away + 0.5, 0.0, 1.0))
+        }
+    }
+    out
+}
+
+/// Part of a normal distribution below `x`.
+priv fn below(x: f32) -> f32 {
+    let t = 1.0 / (1.0 + 0.2316419 * std.f32.abs(x))
+    let tail = 0.3989423 * std.f32.exp((0.0 - x) * x / 2.0) * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))))
+    if x > 0.0 { 1.0 - tail } else { tail }
+}
+
+/// The line `j` of a rounded box, blurred only sideways.
+priv fn blurred_line(j: i64, w: f32, h: f32, r: f32, sigma: f32, out: i64, count: i64) -> Vec<f32> {
+    let y = j.to_f32() + 0.5
+    let near = std.f32.min(y, h - y)
+    let cut: f32 = if near < r { r - std.f32.sqrt(std.f32.max(r * r - (r - near) * (r - near), 0.0)) } else { 0.0 }
+    let line: Vec<f32> = []
+    line.reserve(count.to_u64())
+    for i in 0..count {
+        let x = (i - out).to_f32() + 0.5
+        line.push(below((x - cut) / sigma) - below((x - w + cut) / sigma))
+    }
+    line
+}
+
+/// One quarter, `qw` by `qh`, of a blurred rounded box of `w` by `h` that
+/// starts `out` pixels inside the picture.
+pub fn blurred(w: i64, h: i64, r: f32, sigma: f32, out: i64, qw: i64, qh: i64) -> Vec<f32> {
+    let reach = std.f32.ceil(sigma * 3.0).to_i64()
+    // The lines with a piece of the corner, and then one for the rest.
+    let round = std.f32.ceil(r).to_i64()
+    let lines: Vec<Vec<f32>> = []
+    for j in 0..round {
+        lines.push(blurred_line(j, w.to_f32(), h.to_f32(), r, sigma, out, qw))
+    }
+    lines.push(blurred_line(h / 2, w.to_f32(), h.to_f32(), r, sigma, out, qw))
+    let all: Vec<f32> = []
+    all.reserve((qw * qh).to_u64())
+    let sum: Vec<f32> = []
+    for _ in 0..qw { sum.push(0.0) }
+    for q in 0..qh {
+        for k in 0..sum.len() { sum[k] = 0.0 }
+        let y = q - out
+        for j in std.num.max(y - reach, 0)..std.num.min(y + reach, h - 1) + 1 {
+            let away = (j - y).to_f32() / sigma
+            let weight = below(away + 0.5 / sigma) - below(away - 0.5 / sigma)
+            let from_edge = std.num.min(std.num.min(j, h - 1 - j), round).to_u64()
+            for k in 0..sum.len() {
+                sum[k] += lines[from_edge][k] * weight
+            }
+        }
+        for v in sum { all.push(v) }
+    }
+    all
+}

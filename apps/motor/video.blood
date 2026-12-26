@@ -1,0 +1,275 @@
+namespace motor
+
+/// Windows' media player, through the bridge.
+pub extern service Player {
+    fn open(@ptr url: [u8], len: u64) -> u64 = "bb_video_open";
+    fn info(video: u64, @ptr mut out: [i64]) = "bb_video_info";
+    fn frame(video: u64, w: u32, h: u32, @ptr mut out: [u8], cap: u64) -> u32 = "bb_video_frame";
+    fn command(video: u64, what: u32, value: i64) = "bb_video_command";
+    fn close(video: u64) = "bb_video_close";
+}
+
+/// A page of a site that needs JavaScript, inside the window (WebView2).
+pub extern service Web {
+    // Small files of the user, in its folder.
+    fn read_file(hidden: u32, @ptr name: [u8], len: u64, @ptr mut out: [u8], cap: u64) -> u64 = "bb_file_read";
+    fn write_file(hidden: u32, @ptr name: [u8], len: u64, @ptr data: [u8], size: u64) = "bb_file_write";
+    fn setting(@ptr name: [u8], len: u64, @ptr mut out: [u8], cap: u64) -> u64 = "bb_setting";
+    fn word(@ptr text: [u8], len: u64, page: u32, @ptr mut out: [u8], cap: u64) -> u64 = "bb_word";
+    fn shortcut(key: u32, page: u32) -> u32 = "bb_shortcut";
+    fn held(window: u64, on: u32) -> u32 = "bb_hold";
+    // The list of downloads (`user.rs`), used by `loads.blood`.
+    fn load_new(@ptr line: [u8], len: u64, total: u64) -> u64 = "bb_load_new";
+    fn load_grew(id: u64, got: u64) = "bb_load_grew";
+    fn load_told(id: u64, state: u32, paused: u32, @ptr path: [u8], len: u64) = "bb_load_told";
+    // The folder of the extensions (`extensions.rs`), used by `guests.blood`.
+    fn guests(hidden: u32, @ptr mut out: [u8], cap: u64) -> u64 = "bb_extension_kept";
+    fn guest_gone(hidden: u32, @ptr id: [u8], len: u64) = "bb_extension_gone";
+    fn guest_came(hidden: u32, window: u64, @ptr id: [u8], len: u64, how: u32) = "bb_extension_came";
+    fn version_of(folder: u64, @ptr mut out: [u64]) -> i32 = "GetAvailableCoreWebView2BrowserVersionString";
+    fn seek(parent: u64, after: u64, @ptr class: [u16], title: u64) -> u64 = "FindWindowExW";
+    fn show_later(window: u64, how: i32) -> i32 = "ShowWindowAsync";
+    fn clock(window: u64, id: u64, ms: u32, then: u64) -> u64 = "SetTimer";
+    fn stop_clock(window: u64, id: u64) -> i32 = "KillTimer";
+    // Making pages (`sheets.blood`), and memory that Windows reaches too.
+    fn start(program: u64, @ptr folder: [u16], options: u64, heard: u64) -> i32 = "CreateCoreWebView2EnvironmentWithOptions";
+    fn use_objects(reserved: u64, how: u32) -> i32 = "CoInitializeEx";
+    fn allot(flags: u32, size: u64) -> u64 = "LocalAlloc";
+    fn give_back(memory: u64) -> u64 = "LocalFree";
+    fn room_for(size: u64) -> u64 = "CoTaskMemAlloc";
+    fn look(@ptr mut out: [u64], from: u64, size: u64) = "RtlMoveMemory";
+    fn write(to: u64, @ptr from: [u64], size: u64) = "RtlMoveMemory";
+    fn write_small(to: u64, @ptr from: [u32], size: u64) = "RtlMoveMemory";
+    fn write_text(to: u64, @ptr from: [u16], size: u64) = "RtlMoveMemory";
+    fn post(window: u64, message: u32, w: u64, l: u64) -> i32 = "PostMessageW";
+    fn place(window: u64, after: u64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos";
+    fn class(@ptr class: [u64]) -> u32 = "RegisterClassExW";
+    fn window(extra: u32, @ptr class: [u16], title: u64, style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, instance: u64, param: u64) -> u64 = "CreateWindowExW";
+    fn end_window(window: u64) -> i32 = "DestroyWindow";
+    fn usual(window: u64, message: u32, w: u64, l: u64) -> i64 = "DefWindowProcW";
+    fn keep(window: u64, which: i32, value: u64) -> u64 = "SetWindowLongPtrW";
+    fn prop(window: u64, @ptr name: [u16]) -> u64 = "GetPropW";
+    fn set_prop(window: u64, @ptr name: [u16], value: u64) -> i32 = "SetPropW";
+    fn take_prop(window: u64, @ptr name: [u16]) -> u64 = "RemovePropW";
+    fn whole(name: u64) -> u64 = "GetModuleHandleW";
+    fn find(whole: u64, @ptr name: [u8]) -> u64 = "GetProcAddress";
+    fn next(@ptr mut message: [u64], window: u64, first: u32, last: u32) -> i32 = "GetMessageW";
+    fn translate(@ptr message: [u64]) -> i32 = "TranslateMessage";
+    fn dispatch(@ptr message: [u64]) -> i64 = "DispatchMessageW";
+    fn variable(@ptr name: [u16], @ptr mut out: [u16], size: u32) -> u32 = "GetEnvironmentVariableW";
+    fn note(@ptr text: [u16]) = "OutputDebugStringW";
+    fn tongue() -> u16 = "GetUserDefaultUILanguage";
+    fn tongue_name(id: u32, @ptr mut out: [u16], size: i32, flags: u32) -> i32 = "LCIDToLocaleName";
+    // Any function of an object of WebView2, by its place (`orders.blood`).
+    fn call(object: u64, what: u32, a: u64, b: u64, c: u64) -> i32 = "bb_com";
+    fn call_count(object: u64, what: u32, @ptr mut out: [u32], b: u64, c: u64) -> i32 = "bb_com";
+    fn call_big(object: u64, what: u32, @ptr mut out: [u64], b: u64, c: u64) -> i32 = "bb_com";
+    fn call_face(object: u64, what: u32, @ptr id: [u32], @ptr mut out: [u64], c: u64) -> i32 = "bb_com";
+    fn call_one(object: u64, what: u32, which: u64, @ptr mut out: [u64], c: u64) -> i32 = "bb_com";
+    fn call_place(object: u64, what: u32, @ptr rect: [i32], b: u64, c: u64) -> i32 = "bb_com";
+    fn call_text(object: u64, what: u32, @ptr text: [u16], b: u64, c: u64) -> i32 = "bb_com";
+    fn call_size(object: u64, what: u32, bits: u64) -> i32 = "bb_com_size";
+    fn length(text: u64) -> i32 = "lstrlenW";
+    fn copy(@ptr mut out: [u16], source: u64, most: i32) -> u64 = "lstrcpynW";
+    fn free(memory: u64) = "CoTaskMemFree";
+    fn show_window(window: u64, how: i32) -> i32 = "ShowWindow";
+    fn alive(window: u64) -> i32 = "IsWindow";
+    fn keys_to(window: u64) -> u64 = "SetFocus";
+    // What Windows knows of the windows and of who uses them.
+    fn now() -> u64 = "GetTickCount64";
+    fn ticks() -> u32 = "GetTickCount";
+    fn last_input(@ptr mut out: [u32]) -> i32 = "GetLastInputInfo";
+    fn front() -> u64 = "GetForegroundWindow";
+    fn beside(window: u64, which: u32) -> u64 = "GetWindow";
+    fn owner(window: u64, @ptr mut id: [u32]) -> u32 = "GetWindowThreadProcessId";
+    fn own_id() -> u32 = "GetCurrentProcessId";
+    fn visible(window: u64) -> i32 = "IsWindowVisible";
+    fn iconic(window: u64) -> i32 = "IsIconic";
+    fn style(window: u64, which: i32) -> i64 = "GetWindowLongPtrW";
+    fn edges(window: u64, what: u32, @ptr mut out: [i32], size: u32) -> i32 = "DwmGetWindowAttribute";
+    fn shape(window: u64, @ptr mut rect: [i32]) -> i32 = "GetWindowRgnBox";
+    fn inside(window: u64, @ptr mut rect: [i32]) -> i32 = "GetClientRect";
+    fn on_screen(window: u64, @ptr mut point: [i32]) -> i32 = "ClientToScreen";
+    fn metric(which: i32) -> i32 = "GetSystemMetrics";
+}
+
+pub const PAUSE: u32 = 0
+pub const PLAY: u32 = 1
+pub const SEEK: u32 = 2
+pub const MUTE: u32 = 4
+
+/// A video on the page. Nothing is downloaded until it is played.
+pub struct Video {
+    pub node: u64
+    pub url: str
+    /// Watched on its own site, which needs `Web`.
+    pub outside: bool
+    pub handle: u64
+    pub pixels: Vec<u8>
+    /// Size of the frame in real pixels, and of its place on the page.
+    pub w: i64
+    pub h: i64
+    pub box_w: i64
+    pub box_h: i64
+    pub shown: bool
+    pub playing: bool
+    pub muted: bool
+    pub failed: bool
+    pub time: i64
+    pub length: i64
+    /// The size is known, from the page or from the video.
+    pub sized: bool
+}
+
+/// Sites whose players only work with JavaScript.
+pub fn video_site(url: str) -> bool {
+    let .Some(u) = parse_url(url) else { return false }
+    let host = page.lower(u.host)
+    for name in "youtube.com youtube-nocookie.com youtu.be vimeo.com twitch.tv dailymotion.com netflix.com tiktok.com".split(" ") {
+        if host == name || host.ends_with(".$name") {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether an address belongs to `Web`: everything but the program's own pages.
+/// Our own engine still shows a page when `Web` cannot be opened.
+pub fn web_page(url: str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// Whether an address is a video file rather than a page.
+pub fn video_file(url: str) -> bool {
+    let .Some(u) = parse_url(url) else { return false }
+    let path = page.lower(u.path.split("?")[0])
+    for end in ".mp4 .webm .m3u8 .m4v .mov".split(" ") {
+        if path.ends_with(end) {
+            return true
+        }
+    }
+    false
+}
+
+/// The address an embedded player is watched at.
+priv fn watch_url(url: str) -> str {
+    if url.contains("youtube") && url.contains("/embed/") {
+        let id = url.split("/embed/")[1].split("?")[0].clone()
+        return "https://www.youtube.com/watch?v=$id"
+    }
+    url.clone()
+}
+
+priv fn source_of(doc: dom.Document, node: u64, base: str) -> str {
+    let source = doc.attr(node, "src") ?? ""
+    if source.is_empty() {
+        for child in doc.query_all(node, "source") {
+            if source.is_empty() {
+                source = doc.attr(child, "src") ?? ""
+            }
+        }
+    }
+    resolve(base, source.trim())
+}
+
+/// Finds the videos of a page and gives each one a place.
+pub fn find_videos(mut p: page.Page, url: str) -> Vec<Video> {
+    let out: Vec<Video> = []
+    let at = p.doc.next_in_tree(0, 0)
+    while at != dom.NONE {
+        let name = if p.doc.nodes[at].kind is .Element { p.doc.name_of(at) } else { "" }
+        if (name == "video" || name == "iframe") && !(p.styles[at].display is .None) {
+            let source = source_of(p.doc, at, url)
+            if name == "iframe" && !video_site(source) {
+                p.styles[at].display = .None
+            } else {
+                let w = attr_size(p.doc, at, "width")
+                let h = attr_size(p.doc, at, "height")
+                let sized = w > 0 && h > 0
+                p.media.push(page.Media { node: at, w: if sized { w } else { 640 }, h: if sized { h } else { 360 } })
+                out.push(Video { node: at, url: if name == "iframe" { watch_url(source) } else { source }, outside: name == "iframe", handle: 0, pixels: [], w: 0, h: 0, box_w: 0, box_h: 0, shown: false, playing: false, muted: false, failed: false, time: 0, length: 0, sized: sized })
+            }
+        }
+        at = p.doc.next_in_tree(0, at)
+    }
+    out
+}
+
+pub fn toggle(mut v: Video, silent: bool) needs { Player } {
+    if v.handle == 0 && !v.failed {
+        v.handle = Player.open(std.bytes.of_str(v.url), v.url.len())
+        v.failed = v.handle == 0
+        v.muted = silent
+        if silent && v.handle != 0 {
+            Player.command(v.handle, MUTE, 1)
+        }
+    }
+    if v.handle != 0 {
+        v.playing = !v.playing
+        Player.command(v.handle, if v.playing { PLAY } else { PAUSE }, 0)
+    }
+}
+
+/// Fetches the state and the next frame for a place of `box_w` by `box_h`. Returns whether anything changed.
+pub fn advance(mut v: Video, box_w: i64, box_h: i64, dpi: i64) -> bool needs { Player } {
+    let w = box_w * dpi / 96
+    let h = box_h * dpi / 96
+    if v.handle == 0 || w < 2 || h < 2 || w > 4000 || h > 4000 {
+        return false
+    }
+    let info: Vec<i64> = [0, 0, 0, 0, 0, 0, 0, 0]
+    Player.info(v.handle, mut info.items.slice_mut(0, 8))
+    let changed = v.time / 1000 != info[2] / 1000 || v.length != info[3]
+    v.time = info[2]
+    v.length = info[3]
+    if info[6] != 0 {
+        v.failed = true
+        v.playing = false
+        Player.close(v.handle)
+        v.handle = 0
+        return true
+    }
+    if info[5] == 1 && v.playing {
+        v.playing = false
+        changed = true
+    }
+    let size = (w * h * 4).to_u64()
+    if v.w != w || v.h != h || v.box_w != box_w || v.box_h != box_h {
+        v.box_w = box_w
+        v.box_h = box_h
+        v.w = w
+        v.h = h
+        v.shown = false
+        v.pixels = []
+        v.pixels.reserve(size)
+        for _ in 0..size {
+            v.pixels.push(0)
+        }
+    }
+    if Player.frame(v.handle, w.to_u32(), h.to_u32(), mut v.pixels.items.slice_mut(0, size), size) == 1 {
+        v.shown = true
+        changed = true
+    }
+    changed
+}
+
+/// Size of the video itself, once it is known.
+pub fn natural(v: Video) -> page.Media needs { Player } {
+    let info: Vec<i64> = [0, 0, 0, 0, 0, 0, 0, 0]
+    if v.handle != 0 {
+        Player.info(v.handle, mut info.items.slice_mut(0, 8))
+    }
+    page.Media { node: v.node, w: info[0], h: info[1] }
+}
+
+/// `1:05` or `1:02:05`.
+pub fn clock(ms: i64) -> str {
+    let s = std.num.max(ms, 0) / 1000
+    let two = if s % 60 < 10 { "0${s % 60}" } else { "${s % 60}" }
+    let m = s / 60
+    if m < 60 {
+        return "$m:$two"
+    }
+    let minutes = if m % 60 < 10 { "0${m % 60}" } else { "${m % 60}" }
+    "${m / 60}:$minutes:$two"
+}

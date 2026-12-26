@@ -1,0 +1,2295 @@
+namespace page
+
+// Turns a styled page into a flat list of things to paint, in paint order.
+// Everything is in whole pixels from the top left of the page.
+
+/// Text measurement, provided by whatever draws the text.
+/// How far a font goes above and below its baseline, and the space it wants
+/// between lines.
+@derive(Copy)
+pub struct Metrics {
+    pub up: i64
+    pub down: i64
+    pub gap: i64
+}
+
+pub service Fonts {
+    fn metrics(font: Font) -> Metrics;
+    /// Advance of each character below 384, in pixels.
+    fn widths(font: Font) -> Vec<i64>;
+    /// Width of text holding any other character.
+    fn width(font: Font, text: str) -> i64;
+}
+
+@derive(Copy)
+pub struct Rect {
+    pub x0: i64
+    pub y0: i64
+    pub x1: i64
+    pub y1: i64
+}
+
+const EVERYWHERE: Rect = Rect { x0: -100_000_000, y0: -100_000_000, x1: 100_000_000, y1: 100_000_000 }
+
+@derive(Copy, Eq)
+pub enum Paint { Nothing, Fill, Text, Image }
+
+pub struct Item {
+    pub paint: Paint
+    pub x: i64
+    /// Top of a box, baseline of text.
+    pub y: i64
+    pub w: i64
+    pub h: i64
+    pub color: u32
+    pub radius: i64 = 0
+    pub square: u8 = 0
+    /// Width and colour of the border of a rounded box.
+    pub edge: i64 = 0
+    pub edge_color: u32 = 0
+    pub text: str = ""
+    pub font: Font = Font { size: 16, bold: false, italic: false, family: .Sans }
+    pub underline: bool = false
+    pub line_color: u32 = 0
+    /// The link this belongs to, or 0.
+    pub link: u64 = 0
+    /// The element, for images and form fields.
+    pub node: u64 = 0
+    pub clip: Rect = EVERYWHERE
+    /// How it is turned, an index from 1 of those of the layout, and around
+    /// which point.
+    pub turn: u64 = 0
+    pub ox: i64 = 0
+    pub oy: i64 = 0
+    /// The element that it is painted with, apart from the rest, or 0.
+    pub layer: u64 = 0
+}
+
+/// Where an element ended up, for links and form fields.
+@derive(Copy)
+pub struct Spot {
+    pub node: u64
+    pub x: i64
+    pub y: i64
+    pub w: i64
+    pub h: i64
+}
+
+/// Every how many things of a page there is a `Reach`.
+pub const RUN: u64 = 32
+
+/// How far up and down go the things of a run, however they are drawn.
+@derive(Copy)
+pub struct Reach {
+    pub y0: i64
+    pub y1: i64
+}
+
+/// Whether anything of a run may show between `y0` and `y1`.
+pub fn reaches(l: Layout, item: u64, y0: i64, y1: i64) -> bool {
+    let run = item / RUN
+    run >= l.reach.len() || (l.reach[run].y0 <= y1 && l.reach[run].y1 >= y0)
+}
+
+priv fn reach_of(l: Layout) -> Vec<Reach> {
+    let out: Vec<Reach> = []
+    for i in 0..l.items.len() {
+        let r = extent(l, l.items[i])
+        let y0 = r.y0
+        let y1 = r.y1 + if l.items[i].turn == 0 { l.items[i].h } else { 0 }
+        if i % RUN == 0 {
+            out.push(Reach { y0: y0, y1: y1 })
+        } else {
+            let last = out.len() - 1
+            out[last].y0 = std.num.min(out[last].y0, y0)
+            out[last].y1 = std.num.max(out[last].y1, y1)
+        }
+    }
+    out
+}
+
+pub struct Layout {
+    pub items: Vec<Item>
+    pub reach: Vec<Reach>
+    pub fields: Vec<Spot>
+    pub height: i64
+    pub turns: Vec<Matrix> = []
+}
+
+@derive(Copy)
+priv struct Float {
+    left: bool
+    x0: i64
+    x1: i64
+    y0: i64
+    y1: i64
+}
+
+@derive(Copy)
+priv struct Pending {
+    node: u64
+    /// The thing that keeps its place in the flow, and moves with what is
+    /// around it.
+    mark: u64
+}
+
+@derive(Copy)
+priv struct Range {
+    least: i64
+    most: i64
+}
+
+@derive(Copy, Eq)
+priv enum PieceKind { Word, Space, Break, Box, Gap, Mark }
+
+priv struct Piece {
+    kind: PieceKind
+    /// The element whose style applies.
+    node: u64
+    text: str
+    w: i64
+    h: i64
+    /// Items and fields already laid out for a box, at the origin. For a mark,
+    /// which thing it is.
+    from: u64 = 0
+    to: u64 = 0
+    field_from: u64 = 0
+    field_to: u64 = 0
+}
+
+priv struct Ctx {
+    items: Vec<Item>
+    fields: Vec<Spot>
+    floats: Vec<Float>
+    /// Floats before this index belong to an outer formatting context.
+    base: u64
+    pending: Vec<Pending>
+    fonts: Vec<Font>
+    widths: Vec<Vec<i64>>
+    metrics: Vec<Metrics>
+    least: Vec<i64>
+    most: Vec<i64>
+    depth: u64
+    vw: i64
+    /// Width of the box around the one being placed.
+    outer: i64
+    turns: Vec<Matrix>
+    /// The height that heights in % are for, or -1.
+    tall: i64
+    /// Whether the margin of the first child has already been counted outside.
+    joined: bool
+    /// The margin left below the last box that was placed.
+    after: i64
+}
+
+const MAX_NESTING: u64 = 180
+
+/// Where a font is among those measured.
+priv fn slot_of(mut c: Ctx, font: Font) -> u64 needs { Fonts } {
+    let slot = c.fonts.len()
+    for i in 0..c.fonts.len() {
+        if c.fonts[i] == font {
+            slot = i
+            break
+        }
+    }
+    if slot == c.fonts.len() {
+        c.fonts.push(font)
+        c.widths.push(Fonts.widths(font))
+        c.metrics.push(Fonts.metrics(font))
+    }
+    slot
+}
+
+priv fn text_width(mut c: Ctx, font: Font, text: str) -> i64 needs { Fonts } {
+    if font.size <= 0 {
+        return 0
+    }
+    let slot = slot_of(mut c, font)
+    let total: i64 = 0
+    for ch in text.chars() {
+        if ch >= 384 {
+            return Fonts.width(font, text)
+        }
+        total += c.widths[slot][ch.to_u64()]
+    }
+    total
+}
+
+priv fn metrics_of(mut c: Ctx, font: Font) -> Metrics needs { Fonts } {
+    if font.size <= 0 {
+        return Metrics { up: 0, down: 0, gap: 0 }
+    }
+    let slot = slot_of(mut c, font)
+    c.metrics[slot]
+}
+
+priv fn line_of(mut c: Ctx, s: Style) -> i64 needs { Fonts } {
+    if s.line < 0 {
+        let m = metrics_of(mut c, s.font)
+        return m.up + m.down + m.gap
+    }
+    if s.line_px { s.line } else { s.font.size * s.line / 100 }
+}
+
+priv fn line_width(b: Border) -> i64 {
+    if b.on { b.w } else { 0 }
+}
+
+/// Border and padding on each side.
+@derive(Copy)
+priv struct Inner {
+    t: i64
+    r: i64
+    b: i64
+    l: i64
+}
+
+priv fn inner(s: Style, base: i64) -> Inner {
+    Inner {
+        t: line_width(s.border_t) + std.num.max(s.padding.t.of(base), 0),
+        r: line_width(s.border_r) + std.num.max(s.padding.r.of(base), 0),
+        b: line_width(s.border_b) + std.num.max(s.padding.b.of(base), 0),
+        l: line_width(s.border_l) + std.num.max(s.padding.l.of(base), 0),
+    }
+}
+
+priv fn hidden(p: Page, node: u64) -> bool {
+    match p.doc.nodes[node].kind {
+        .Element => p.styles[node].display is .None,
+        .Text => false,
+        _ => true,
+    }
+}
+
+priv fn blank(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) > ' ' {
+            return false
+        }
+    }
+    true
+}
+
+priv fn out_of_flow(s: Style) -> bool {
+    s.position is .Absolute || s.position is .Fixed
+}
+
+/// Leaves for later a box that is out of the flow. Where it would have been,
+/// which counts when the page does not say where it goes, is kept as a thing
+/// that is not painted: everything that moves its surroundings moves it too.
+priv fn put_off(mut c: Ctx, node: u64, x: i64, y: i64) -> u64 {
+    let mark = c.items.len()
+    c.items.push(Item { paint: .Nothing, x: x, y: y, w: 0, h: 0, color: 0 })
+    c.pending.push(Pending { node: node, mark: mark })
+    mark
+}
+
+priv fn tag(p: Page, node: u64) -> str {
+    p.doc.names[p.doc.nodes[node].name].clone()
+}
+
+priv fn media_of(p: Page, node: u64) -> Option<Media> {
+    for m in p.media {
+        if m.node == node {
+            return .Some(m)
+        }
+    }
+    .None
+}
+
+/// Children that take part in layout, looking through `display: contents`.
+priv fn children(p: Page, node: u64, mut out: Vec<u64>, depth: u64) {
+    let at = p.doc.nodes[node].first_child
+    while at != dom.NONE {
+        if !hidden(p, at) {
+            if p.styles[at].display is .Contents && depth < 8 && p.doc.nodes[at].kind is .Element {
+                children(p, at, mut out, depth + 1)
+            } else {
+                out.push(at)
+            }
+        }
+        at = p.doc.nodes[at].next
+    }
+}
+
+/// Children of a flex or grid box: elements in flow and non-blank text.
+priv fn boxes(p: Page, mut c: Ctx, node: u64, x: i64, y: i64) -> Vec<u64> {
+    let kids: Vec<u64> = []
+    children(p, node, mut kids, 0)
+    let out: Vec<u64> = []
+    for k in kids {
+        if p.doc.nodes[k].kind is .Text {
+            if !blank(p.doc.nodes[k].data) {
+                out.push(k)
+            }
+        } else if out_of_flow(p.styles[k]) {
+            let _ = put_off(mut c, k, x, y)
+        } else {
+            out.push(k)
+        }
+    }
+    out
+}
+
+/// The style that applies to a node: its own, or its parent's for text.
+priv fn style_of(p: Page, node: u64) -> Style {
+    if p.doc.nodes[node].kind is .Text {
+        inherit(p.styles[p.doc.nodes[node].parent])
+    } else {
+        p.styles[node]
+    }
+}
+
+priv fn upper(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let ch = text.byte(i)
+        out.push_byte(if ch >= 'a' && ch <= 'z' { ch - 32 } else { ch })
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => text.clone() }
+}
+
+// ---- Preferred widths ----
+
+priv fn text_range(p: Page, mut c: Ctx, node: u64) -> Range needs { Fonts } {
+    let s = style_of(p, node)
+    let space = text_width(mut c, s.font, " ")
+    let least: i64 = 0
+    let most: i64 = 0
+    for word in p.doc.nodes[node].data.replace("\n", " ").replace("\t", " ").split(" ") {
+        if word.is_empty() {
+            continue
+        }
+        let w = text_width(mut c, s.font, word)
+        least = std.num.max(least, w)
+        most += w + if most > 0 { space } else { 0 }
+    }
+    Range { least: if s.space is .Normal || s.space is .PreWrap { least } else { most }, most: most }
+}
+
+/// Smallest and largest useful width of a node, border box plus margins.
+priv fn range_of(p: Page, mut c: Ctx, node: u64) -> Range needs { Fonts } {
+    if c.most[node] >= 0 {
+        return Range { least: c.least[node], most: c.most[node] }
+    }
+    let r = Range { least: 0, most: 0 }
+    c.depth += 1
+    if c.depth < MAX_NESTING {
+        r = if p.doc.nodes[node].kind is .Text { text_range(p, mut c, node) } else { box_range(p, mut c, node) }
+    }
+    c.depth -= 1
+    c.least[node] = r.least
+    c.most[node] = r.most
+    r
+}
+
+/// The words on a button without any.
+priv fn caption(p: Page, node: u64) -> str {
+    let kind = lower(p.doc.attr(node, "type") ?? "")
+    let value = p.doc.attr(node, "value") ?? ""
+    if value.is_empty() && kind == "submit" { return "Enviar" }
+    if value.is_empty() && kind == "reset" { return "Restablecer" }
+    value
+}
+
+/// The option that a list shows.
+priv fn chosen(p: Page, node: u64) -> str {
+    let first = ""
+    let found = false
+    let at = p.doc.next_in_tree(node, node)
+    while at != dom.NONE {
+        if p.doc.nodes[at].kind is .Element && p.doc.name_of(at) == "option" {
+            if !found || !(p.doc.attr(at, "selected") is .None) {
+                first = p.doc.text_content(at).trim().clone()
+                if found { break }
+                found = true
+            }
+        }
+        at = p.doc.next_in_tree(node, at)
+    }
+    first
+}
+
+/// Width that a field takes by itself, inside its border.
+priv fn control(p: Page, mut c: Ctx, node: u64, s: Style) -> Option<i64> needs { Fonts } {
+    let name = tag(p, node)
+    if name == "input" {
+        let kind = lower(p.doc.attr(node, "type") ?? "text")
+        if kind == "submit" || kind == "reset" || kind == "button" {
+            return .Some(text_width(mut c, s.font, caption(p, node)))
+        }
+        if kind == "checkbox" || kind == "radio" || kind == "image" || kind == "range" || kind == "color" {
+            return .None
+        }
+        let size = (number(p.doc.attr(node, "size") ?? "20") ?? 20000) / 1000
+        return .Some(size * s.font.size * 55 / 100)
+    }
+    if name == "select" {
+        let most: i64 = 0
+        let at = p.doc.next_in_tree(node, node)
+        while at != dom.NONE {
+            if p.doc.nodes[at].kind is .Element && p.doc.name_of(at) == "option" {
+                most = std.num.max(most, text_width(mut c, s.font, p.doc.text_content(at).trim()))
+            }
+            at = p.doc.next_in_tree(node, at)
+        }
+        // The arrow goes after the words.
+        return .Some(most + 18)
+    }
+    .None
+}
+
+priv fn box_range(p: Page, mut c: Ctx, node: u64) -> Range needs { Fonts } {
+    let s = p.styles[node]
+    let e = inner(s, 0)
+    let around = e.l + e.r
+    let margins = std.num.max(s.margin.l.of(0), 0) + std.num.max(s.margin.r.of(0), 0)
+    let least: i64 = 0
+    let most: i64 = 0
+    if media_of(p, node) is .Some(m) {
+        let w = if s.width.auto && !s.height.auto && s.height.pct == 0 && m.h > 0 { m.w * s.height.px / m.h } else { m.w }
+        least = if s.max_w.pct > 0 { 0 } else { w }
+        most = w
+    } else if control(p, mut c, node, s) is .Some(w) {
+        least = w
+        most = w
+    } else if s.display is .Table {
+        let rows: Vec<Line> = []
+        let others: Vec<u64> = []
+        rows_of(p, node, mut rows, mut others, 0)
+        let columns = columns_of(p, mut c, cells_of(p, rows), 0)
+        for i in 0..columns.least.len() {
+            least += columns.least[i]
+            most += columns.most[i]
+        }
+        // A cell that wants all the width wants as much as there is.
+        if columns.whole { most = std.num.max(most, ALL_THERE_IS) }
+        // A caption gets the width of the table.
+        for k in others {
+            least = std.num.max(least, range_of(p, mut c, k).least)
+        }
+        most = std.num.max(most, least)
+    } else {
+        let kids: Vec<u64> = []
+        children(p, node, mut kids, 0)
+        let across = (s.display is .Flex || s.display is .InlineFlex) && !s.column
+        let row = across || s.display is .Row
+        let run: i64 = 0
+        // Spaces count between words, not at the ends of a line; `loose` tells
+        // whether `run` ends in one. Inside a line this element may be either.
+        let space = text_width(mut c, s.font, " ")
+        let loose = false
+        let inside = s.display is .Inline
+        let count: i64 = 0
+        for k in kids {
+            let text = p.doc.nodes[k].kind is .Text
+            let ks = p.styles[k]
+            if !text && out_of_flow(ks) {
+                continue
+            }
+            if text && row && blank(p.doc.nodes[k].data) {
+                continue
+            }
+            let r = range_of(p, mut c, k)
+            count += 1
+            if row {
+                most += r.most
+                least = if across && s.wrap { std.num.max(least, r.least) } else { least + r.least }
+            } else if text || is_inline(ks) || !(ks.float is .None) {
+                least = std.num.max(least, r.least)
+                if tag(p, k) == "br" {
+                    run = 0
+                    loose = false
+                } else {
+                    let data = if text { p.doc.nodes[k].data.clone() } else { "" }
+                    let empty = text && blank(data)
+                    if text && !loose && (run > 0 || inside) && (empty || data.byte(0) <= ' ') {
+                        run += space
+                        loose = true
+                    }
+                    if !empty {
+                        run += r.most
+                        loose = false
+                    }
+                    if text && !empty && data.byte(data.len() - 1) <= ' ' {
+                        run += space
+                        loose = true
+                    }
+                    most = std.num.max(most, if loose && !inside { run - space } else { run })
+                }
+            } else {
+                loose = false
+                run = 0
+                least = std.num.max(least, r.least)
+                most = std.num.max(most, r.most)
+            }
+        }
+        if row && count > 1 {
+            most += s.gap_col * (count - 1)
+            least += if s.wrap { 0 } else { s.gap_col * (count - 1) }
+        }
+        if s.display is .Grid && s.grid > 0 {
+            let n = std.num.max(p.grids[s.grid].columns.len().to_i64(), 1)
+            most = most * n + s.gap_col * (n - 1)
+        }
+        if s.space is .NoWrap || s.space is .Pre {
+            least = std.num.max(least, if row { least } else { most })
+        }
+        // A cell is never narrower than its words, even if it cuts what is left over.
+        if s.clip && !row && !(s.display is .Cell) {
+            least = 0
+        }
+    }
+    // A table and its cells are never narrower than what they hold.
+    let held = if s.display is .Table | .Cell { least } else { 0 }
+    if !s.width.auto && s.width.pct == 0 {
+        let w = std.num.max(s.width.px - if s.border_box { around } else { 0 }, held)
+        least = w
+        most = w
+    } else if !s.width.auto && s.width.pct > 0 {
+        least = held
+    }
+    if !s.max_w.auto && s.max_w.pct == 0 {
+        most = std.num.max(std.num.min(most, s.max_w.px), held)
+        least = std.num.max(std.num.min(least, s.max_w.px), held)
+    }
+    if !s.min_w.auto && s.min_w.pct == 0 {
+        most = std.num.max(most, s.min_w.px)
+        least = std.num.max(least, s.min_w.px)
+    }
+    Range { least: least + around + margins, most: std.num.max(most, least) + around + margins }
+}
+
+// ---- Moving and clipping what is already laid out ----
+
+priv fn shift(mut c: Ctx, from: u64, to: u64, field_from: u64, field_to: u64, dx: i64, dy: i64) {
+    if dx == 0 && dy == 0 {
+        return
+    }
+    for i in from..to {
+        c.items[i].x += dx
+        c.items[i].y += dy
+        c.items[i].ox += dx
+        c.items[i].oy += dy
+        if c.items[i].clip.x1 < EVERYWHERE.x1 {
+            c.items[i].clip.x0 += dx
+            c.items[i].clip.x1 += dx
+            c.items[i].clip.y0 += dy
+            c.items[i].clip.y1 += dy
+        }
+    }
+    for i in field_from..field_to {
+        c.fields[i].x += dx
+        c.fields[i].y += dy
+    }
+}
+
+priv fn clip_items(mut c: Ctx, from: u64, r: Rect) {
+    for i in from..c.items.len() {
+        let old = c.items[i].clip
+        c.items[i].clip = Rect { x0: std.num.max(old.x0, r.x0), y0: std.num.max(old.y0, r.y0), x1: std.num.min(old.x1, r.x1), y1: std.num.min(old.y1, r.y1) }
+    }
+}
+
+// ---- Boxes ----
+
+/// Border-box width of a block with `avail` pixels for it and its margins.
+priv fn block_width(p: Page, mut c: Ctx, node: u64, avail: i64, shrink: bool) -> i64 needs { Fonts } {
+    let s = p.styles[node]
+    let e = inner(s, avail)
+    let extra = if s.border_box { 0 } else { e.l + e.r }
+    let w: i64 = 0
+    if !s.width.auto {
+        w = s.width.of(avail) + extra
+    } else if shrink || s.fit || s.display is .Table || !(media_of(p, node) is .None) {
+        let r = range_of(p, mut c, node)
+        let margins = std.num.max(s.margin.l.of(0), 0) + std.num.max(s.margin.r.of(0), 0)
+        w = std.num.min(std.num.max(r.least, avail), r.most) - margins
+    } else {
+        w = avail - s.margin.l.of(avail) - s.margin.r.of(avail)
+    }
+    if !s.max_w.auto {
+        w = std.num.min(w, s.max_w.of(avail) + extra)
+    }
+    if !s.min_w.auto {
+        w = std.num.max(w, s.min_w.of(avail) + extra)
+    }
+    if s.display is .Table {
+        w = std.num.max(w, range_of(p, mut c, node).least - std.num.max(s.margin.l.of(0), 0) - std.num.max(s.margin.r.of(0), 0))
+    }
+    std.num.max(w, e.l + e.r)
+}
+
+priv fn isolates(s: Style) -> bool {
+    s.clip || !(s.float is .None) || !(s.display is .Block || s.display is .Inline) || out_of_flow(s)
+}
+
+/// Lays out one element as a border box `w` wide at `x`, `y` and returns its
+/// height. `forced` is a height set by the container, or -1.
+priv fn layout_box(p: Page, mut c: Ctx, node: u64, x: i64, y: i64, w: i64, forced: i64, alone: bool) -> i64 needs { Fonts } {
+    if p.doc.nodes[node].kind is .Text {
+        let saved = c.base
+        c.base = c.floats.len()
+        let h = lines(p, mut c, [node], p.doc.nodes[node].parent, x, y, w)
+        c.base = saved
+        return h
+    }
+    c.depth += 1
+    let h = if c.depth < MAX_NESTING { element_box(p, mut c, node, x, y, w, forced, alone) } else { 0 }
+    c.depth -= 1
+    h
+}
+
+priv fn element_box(p: Page, mut c: Ctx, node: u64, x: i64, y: i64, w: i64, forced: i64, alone: bool) -> i64 needs { Fonts } {
+    let s = p.styles[node]
+    let e = inner(s, w)
+    let start = c.items.len()
+    let field_start = c.fields.len()
+    let floats_start = c.floats.len()
+    let pending_start = c.pending.len()
+    let saved = c.base
+    let own = alone || isolates(s)
+    if own {
+        c.base = floats_start
+    }
+    let painted = fills(s) && s.display is .Block | .InlineBlock | .Flex | .InlineFlex | .Grid | .Table | .Row | .Cell | .RowGroup
+    // A rounded box carries its border, which follows the corners.
+    let rounded = painted && s.radius > 1 && s.border_t.on && s.border_l.on && s.border_t.w > 0 && s.border_t.color >= 0xFF000000 && s.background >= 0xFF000000
+    if painted {
+        c.items.push(Item { paint: .Fill, x: x, y: y, w: w, h: 0, color: s.background, radius: s.radius, square: s.square, edge: if rounded { line_width(s.border_t) } else { 0 }, edge_color: s.border_t.color, link: s.link, node: node })
+    } else if p.live {
+        c.items.push(Item { paint: .Nothing, x: x, y: y, w: w, h: 0, color: 0, link: s.link, node: node })
+    }
+    let cx = x + e.l
+    let cy = y + e.t
+    let cw = std.num.max(w - e.l - e.r, 0)
+    // The box around, which `left` and `top` in % are for.
+    let outer = c.outer
+    c.outer = cw
+    // A definite height, needed by children that fill it.
+    let extra = if s.border_box { 0 } else { e.t + e.b }
+    let fixed = if forced >= 0 { forced } else if !s.height.auto && s.height.pct == 0 { std.num.max(s.height.px + extra, e.t + e.b) } else if !s.height.auto && c.tall >= 0 { std.num.max(s.height.of(c.tall) + extra, e.t + e.b) } else { -1 }
+    let room = if fixed >= 0 { std.num.max(fixed - e.t - e.b, 0) } else { -1 }
+    let tall = c.tall
+    c.tall = room
+    let after: i64 = 0
+    // Height that has to be filled when the content is shorter.
+    let low = if s.min_h.auto || s.min_h.pct != 0 { 0 } else { std.num.max(s.min_h.px + extra - e.t - e.b, 0) }
+    let content: i64 = 0
+    let name = tag(p, node)
+    if media_of(p, node) is .Some(m) {
+        content = if room >= 0 { room } else if m.w > 0 { m.h * cw / m.w } else { 0 }
+        if s.visible {
+            c.items.push(Item { paint: .Image, x: cx, y: cy, w: cw, h: content, color: 0, link: s.link, node: node })
+        }
+    } else if name == "input" || name == "textarea" || name == "select" {
+        content = std.num.max(std.num.max(room, low), s.font.size + 2)
+        field(p, mut c, node, name, s, Rect { x0: cx, y0: cy, x1: cx + cw, y1: cy + content })
+        c.fields.push(Spot { node: node, x: x, y: y, w: w, h: content + e.t + e.b })
+    } else if s.display is .Flex || s.display is .InlineFlex {
+        content = if s.column { flex_column(p, mut c, node, s, cx, cy, cw, std.num.max(room, low)) } else { flex_row(p, mut c, node, s, cx, cy, cw, room, low) }
+    } else if s.display is .Grid {
+        content = grid(p, mut c, node, s, cx, cy, cw)
+    } else if s.display is .Table {
+        content = table(p, mut c, node, cx, cy, cw)
+    } else {
+        c.joined = !own && lets_margins_out(p, node, e.t)
+        content = flow(p, mut c, node, cx, cy, cw)
+        if !own && s.height.auto && s.min_h.px == 0 && lets_margins_out(p, node, e.b) {
+            after = c.after
+        } else {
+            content = std.num.max(content + c.after, 0)
+        }
+        if name == "button" {
+            shift(mut c, if painted || p.live { start + 1 } else { start }, c.items.len(), field_start, c.fields.len(), 0, std.num.max(std.num.max(room, low) - content, 0) / 2)
+            c.fields.push(Spot { node: node, x: x, y: y, w: w, h: content + e.t + e.b })
+        }
+    }
+    // Floats inside only count for the height of a box of its own.
+    if own {
+        for i in floats_start..c.floats.len() {
+            content = std.num.max(content, c.floats[i].y1 - cy)
+        }
+    }
+    if own {
+        c.floats.truncate(floats_start)
+        c.base = saved
+    }
+    let h = content + e.t + e.b
+    if fixed >= 0 {
+        h = fixed
+    }
+    if !s.max_h.auto && s.max_h.pct == 0 {
+        h = std.num.min(h, s.max_h.px + extra)
+    }
+    if !s.min_h.auto && s.min_h.pct == 0 {
+        h = std.num.max(h, s.min_h.px + extra)
+    }
+    if painted || p.live {
+        c.items[start].h = h
+    }
+    if name == "summary" && s.visible && tag(p, p.doc.nodes[node].parent) == "details" {
+        // A click on it opens or closes what is around it.
+        c.fields.push(Spot { node: node, x: x, y: y, w: w, h: h })
+    }
+    let first = if painted || p.live { start + 1 } else { start }
+    let wide = false
+    if s.clip {
+        for i in first..c.items.len() {
+            wide = wide || c.items[i].x + c.items[i].w > x + w + 1
+        }
+        if wide && s.ellipsis {
+            shorten(mut c, first, cx + cw)
+        }
+    }
+    if s.clip && (h < content + e.t + e.b || cw < 4 || wide) {
+        clip_items(mut c, first, Rect { x0: x, y0: y, x1: x + w, y1: y + h })
+    }
+    if !(s.position is .Static) || s.transform != 0 {
+        let placed = c.items.len()
+        let hole = Rect { x0: x + line_width(s.border_l), y0: y + line_width(s.border_t), x1: x + w - line_width(s.border_r), y1: y + h - line_width(s.border_b) }
+        place_pending(p, mut c, pending_start, hole.x0, hole.y0, hole.x1 - hole.x0, hole.y1 - hole.y0)
+        // What is cut is cut also for them, when something goes out.
+        if s.clip && !(s.display is .Inline) {
+            let out = false
+            for i in placed..c.items.len() {
+                let t = c.items[i]
+                out = out || (!(t.paint is .Nothing) && (t.turn != 0 || t.x < hole.x0 || t.x + t.w > hole.x1 || t.y - t.h < hole.y0 || t.y + t.h > hole.y1))
+            }
+            if out { clip_items(mut c, placed, hole) }
+        }
+    }
+    // The last things drawn: `stretch` and tables count on it.
+    if s.visible && !rounded {
+        // The line below a heading passes behind the floats beside it.
+        let below = if own { Range { least: x, most: x + w } } else { free(c, x, w, y + h - 1, 1) }
+        borders(mut c, s, x, y, w, h, below)
+    }
+    c.outer = outer
+    c.tall = tall
+    c.after = after
+    let left = x
+    let above = y
+    if s.position is .Relative && !s.sticky {
+        let dx = if !s.inset.l.auto { s.inset.l.of(outer) } else { 0 - s.inset.r.of(outer) }
+        let dy = if !s.inset.t.auto { s.inset.t.px } else { 0 - s.inset.b.px }
+        shift(mut c, start, c.items.len(), field_start, c.fields.len(), dx, dy)
+        left += dx
+        above += dy
+    }
+    if s.transform != 0 {
+        turn(p, mut c, s, start, field_start, Rect { x0: left, y0: above, x1: left + w, y1: above + h })
+    }
+    if is_stacked(s) {
+        for i in start..c.items.len() {
+            if c.items[i].layer == 0 { c.items[i].layer = node }
+            if s.opacity < 1000 && c.items[i].paint is .Fill {
+                let a = c.items[i].color / 16777216
+                c.items[i].color = c.items[i].color % 16777216 + (a * s.opacity.to_u32() / 1000) * 16777216
+            }
+        }
+    }
+    h
+}
+
+/// Applies the `transform` of the box `r` to what has been placed since `from`.
+priv fn turn(p: Page, mut c: Ctx, s: Style, from: u64, field_from: u64, r: Rect) {
+    let u = Units { em: s.font.size, root: 16, vw: c.vw, vh: 700 }
+    let w = r.x1 - r.x0
+    let h = r.y1 - r.y0
+    let m = matrix_of(p.doc.names[s.transform], w, h, u)
+    let o = origin_of(if s.origin == 0 { "" } else { p.doc.names[s.origin].clone() }, w, h, u)
+    if m.a == ONE && m.d == ONE && m.b == 0 && m.c == 0 {
+        shift(mut c, from, c.items.len(), field_from, c.fields.len(), m.e / 1000, m.f / 1000)
+        return
+    }
+    c.turns.push(m)
+    for i in from..c.items.len() {
+        // Something turned inside keeps only its own turn.
+        if c.items[i].turn == 0 {
+            c.items[i].turn = c.turns.len()
+            c.items[i].ox = r.x0 + o.x
+            c.items[i].oy = r.y0 + o.y
+            if c.items[i].clip.x1 < EVERYWHERE.x1 {
+                c.items[i].clip = turned_rect(m, r.x0 + o.x, r.y0 + o.y, c.items[i].clip)
+            }
+        }
+    }
+}
+
+/// Ends in "…" the lines that go past `edge`.
+priv fn shorten(mut c: Ctx, from: u64, edge: i64) needs { Fonts } {
+    for i in from..c.items.len() {
+        if !(c.items[i].paint is .Text) || c.items[i].x + c.items[i].w <= edge {
+            continue
+        }
+        if c.items[i].x >= edge {
+            c.items[i].paint = .Nothing
+            continue
+        }
+        let font = c.items[i].font
+        let text = c.items[i].text.clone()
+        let room = edge - c.items[i].x - text_width(mut c, font, "\u{2026}")
+        let low: u64 = 0
+        let high = text.len()
+        while low < high {
+            let mid = (low + high + 1) / 2
+            // Never in the middle of a letter.
+            let cut = mid
+            while cut < text.len() && cut > 0 && text.byte(cut) >= 128 && text.byte(cut) < 192 {
+                cut -= 1
+            }
+            if cut <= low {
+                break
+            }
+            if text_width(mut c, font, text[0..cut]) <= room { low = cut } else { high = mid - 1 }
+        }
+        let kept: str = text[0..low].trim_end().clone()
+        c.items[i].text = "$kept\u{2026}"
+        c.items[i].w = std.num.max(edge - c.items[i].x, 1)
+    }
+}
+
+/// `below` is where the bottom one can be seen.
+priv fn borders(mut c: Ctx, s: Style, x: i64, y: i64, w: i64, h: i64, below: Range) {
+    let t = line_width(s.border_t)
+    let r = line_width(s.border_r)
+    let b = line_width(s.border_b)
+    let l = line_width(s.border_l)
+    if t > 0 { edge(mut c, s.border_t.color, x, y, w, t) }
+    if b > 0 { edge(mut c, s.border_b.color, below.least, y + h - b, std.num.max(below.most - below.least, 0), b) }
+    if l > 0 { edge(mut c, s.border_l.color, x, y, l, h) }
+    if r > 0 { edge(mut c, s.border_r.color, x + w - r, y, r, h) }
+}
+
+priv fn edge(mut c: Ctx, color: u32, x: i64, y: i64, w: i64, h: i64) {
+    if color >= 0x01000000 {
+        c.items.push(Item { paint: .Fill, x: x, y: y, w: w, h: h, color: color })
+    }
+}
+
+/// The text shown inside a form field.
+priv fn field(p: Page, mut c: Ctx, node: u64, name: str, s: Style, r: Rect) needs { Fonts } {
+    if !s.visible {
+        return
+    }
+    let text = p.doc.attr(node, "value") ?? ""
+    let color = s.color
+    let font = s.font
+    if name == "textarea" && text.is_empty() {
+        text = p.doc.text_content(node)
+    }
+    if name == "input" && text.is_empty() {
+        text = caption(p, node)
+    }
+    if text.is_empty() && name != "select" {
+        text = p.doc.attr(node, "placeholder") ?? ""
+        color = if s.hint != 0 { s.hint } else { 0xFF757575 }
+        font.italic = font.italic || s.hint_italic
+    }
+    if name == "select" {
+        text = chosen(p, node)
+    }
+    let kind = p.doc.attr(node, "type") ?? "text"
+    if text.is_empty() || kind == "checkbox" || kind == "radio" || kind == "image" {
+        return
+    }
+    let w = text_width(mut c, font, text)
+    let x = if s.align is .Center { r.x0 + std.num.max(r.x1 - r.x0 - w, 0) / 2 } else { r.x0 }
+    let top = if name == "textarea" { r.y0 } else { r.y0 + (r.y1 - r.y0 - s.font.size) / 2 }
+    c.items.push(Item { paint: .Text, x: x, y: top + s.font.size * 86 / 100, w: w, h: s.font.size, color: color, text: text, font: font, node: node, clip: r })
+}
+
+/// Places the absolutely positioned boxes collected since `from`.
+priv fn place_pending(p: Page, mut c: Ctx, from: u64, x: i64, y: i64, w: i64, h: i64) needs { Fonts } {
+    let list: Vec<Pending> = []
+    for i in from..c.pending.len() {
+        list.push(c.pending[i])
+    }
+    c.pending.truncate(from)
+    for a in list {
+        let s = p.styles[a.node]
+        let i = s.inset
+        let ml = s.margin.l.of(w)
+        let mt = s.margin.t.of(w)
+        let bw: i64 = 0
+        // Between two sides it fills what there is, but a picture has its own size.
+        let filled = !s.fit && media_of(p, a.node) is .None
+        if s.width.auto && !i.l.auto && !i.r.auto && filled {
+            bw = std.num.max(w - i.l.of(w) - i.r.of(w) - ml - s.margin.r.of(w), 0)
+        } else if s.width.auto {
+            // It has what is left from where it starts to the other side.
+            let gone = if !i.l.auto { i.l.of(w) } else if !i.r.auto { i.r.of(w) } else { c.items[a.mark].x - x }
+            bw = block_width(p, mut c, a.node, w - std.num.max(gone, 0), true)
+        } else {
+            bw = block_width(p, mut c, a.node, w, true)
+        }
+        let tall = if s.height.auto && !i.t.auto && !i.b.auto && filled {
+            std.num.max(h - i.t.of(h) - i.b.of(h) - mt - s.margin.b.of(w), 0)
+        } else if !s.height.auto && s.height.pct > 0 {
+            s.height.of(h)
+        } else {
+            -1
+        }
+        let bx = if !i.l.auto { x + i.l.of(w) + ml } else if !i.r.auto { x + w - i.r.of(w) - bw - s.margin.r.of(w) } else { c.items[a.mark].x + ml }
+        if !i.l.auto && !i.r.auto && (s.margin.l.auto || s.margin.r.auto) {
+            // CSS 2, 10.3.7: the margins that are auto take what is left.
+            let spare = std.num.max(w - i.l.of(w) - i.r.of(w) - ml - s.margin.r.of(w) - bw, 0)
+            bx += if !s.margin.l.auto { 0 } else if s.margin.r.auto { spare / 2 } else { spare }
+        }
+        let start = c.items.len()
+        let fields = c.fields.len()
+        let bh = layout_box(p, mut c, a.node, bx, 0, bw, tall, true)
+        let by = if !i.t.auto { y + i.t.of(h) + mt } else if !i.b.auto { y + h - i.b.of(h) - bh - s.margin.b.of(w) } else { c.items[a.mark].y + mt }
+        if !i.t.auto && !i.b.auto && s.margin.t.auto {
+            let spare = std.num.max(h - i.t.of(h) - i.b.of(h) - s.margin.b.of(w) - bh, 0)
+            by += if s.margin.b.auto { spare / 2 } else { spare }
+        }
+        shift(mut c, start, c.items.len(), fields, c.fields.len(), 0, by)
+    }
+}
+
+// ---- Normal flow ----
+
+/// Free span between floats for a line at `y`, `h` tall.
+priv fn free(c: Ctx, x: i64, w: i64, y: i64, h: i64) -> Range {
+    let l = x
+    let r = x + w
+    for i in c.base..c.floats.len() {
+        let f = c.floats[i]
+        if f.y0 < y + std.num.max(h, 1) && f.y1 > y {
+            if f.left { l = std.num.max(l, f.x1) } else { r = std.num.min(r, f.x0) }
+        }
+    }
+    Range { least: l, most: r }
+}
+
+/// The next float bottom below `y`, or `y`.
+priv fn next_bottom(c: Ctx, y: i64) -> i64 {
+    let best = y
+    for i in c.base..c.floats.len() {
+        let bottom = c.floats[i].y1
+        if bottom > y && (best == y || bottom < best) {
+            best = bottom
+        }
+    }
+    best
+}
+
+priv fn cleared(c: Ctx, s: Style, y: i64) -> i64 {
+    let at = y
+    for i in c.base..c.floats.len() {
+        let f = c.floats[i]
+        if s.clear is .Both || (s.clear is .Left && f.left) || (s.clear is .Right && !f.left) {
+            at = std.num.max(at, f.y1)
+        }
+    }
+    at
+}
+
+priv fn place_float(p: Page, mut c: Ctx, node: u64, x: i64, y: i64, w: i64) needs { Fonts } {
+    let s = p.styles[node]
+    let bw = block_width(p, mut c, node, w, true)
+    let ml = s.margin.l.of(w)
+    let mr = s.margin.r.of(w)
+    let mt = s.margin.t.of(w)
+    let full = bw + ml + mr
+    let at = cleared(c, s, y)
+    let span = free(c, x, w, at, 1)
+    // One pixel less is only the rounding of widths in %.
+    while span.most - span.least < full - 1 {
+        let next = next_bottom(c, at)
+        if next == at {
+            break
+        }
+        at = next
+        span = free(c, x, w, at, 1)
+    }
+    let left = s.float is .Left
+    let bx = if left { span.least + ml } else { span.most - bw - mr }
+    let h = layout_box(p, mut c, node, bx, at + mt, bw, -1, true)
+    c.floats.push(Float { left: left, x0: bx - ml, x1: bx + bw + mr, y0: at, y1: at + mt + h + s.margin.b.of(w) })
+}
+
+/// Lays out the children of a block and returns the height they take.
+priv fn flow(p: Page, mut c: Ctx, node: u64, x: i64, y: i64, w: i64) -> i64 needs { Fonts } {
+    let kids: Vec<u64> = []
+    children(p, node, mut kids, 0)
+    let joined = c.joined
+    c.joined = false
+    let at = y
+    // The bottom margin above, which collapses with the next top margin.
+    let above: i64 = 0
+    let first = true
+    let run: Vec<u64> = []
+    let marker = p.styles[node].marker
+    let marked = c.items.len()
+    for k in kids {
+        let text = p.doc.nodes[k].kind is .Text
+        let s = p.styles[k]
+        if text {
+            let keep = p.styles[node].space is .Pre | .PreWrap
+            if !run.is_empty() || keep || !blank(p.doc.nodes[k].data) {
+                run.push(k)
+            }
+            continue
+        }
+        if out_of_flow(s) {
+            // Beside text its place is in the line.
+            if s.in_line || !run.is_empty() { run.push(k) } else { let _ = put_off(mut c, k, x, at + above) }
+            continue
+        }
+        if !(s.float is .None) {
+            place_float(p, mut c, k, x, at + above, w)
+            continue
+        }
+        if is_inline(s) {
+            run.push(k)
+            continue
+        }
+        if !run.is_empty() {
+            let h = lines(p, mut c, run, node, x, at + above, w)
+            run.clear()
+            if h > 0 {
+                at += above + h
+                above = 0
+                first = false
+            }
+        }
+        let gap = if joined && first && s.clear is .None { 0 } else { meet(margin_above(p, k, w, 0), above) }
+        let top = cleared(c, s, at + gap)
+        let bx = x
+        let avail = w
+        if isolates(s) && c.floats.len() > c.base {
+            // A box of its own goes beside the floats when it fits.
+            let span = free(c, x, w, top, 1)
+            if s.width.auto || s.width.of(w) <= span.most - span.least {
+                if span.most - span.least > w / 5 {
+                    bx = span.least
+                    avail = span.most - span.least
+                } else {
+                    top = next_bottom(c, top)
+                }
+            }
+        }
+        let bw = block_width(p, mut c, k, avail, false)
+        let ml = s.margin.l.of(avail)
+        let spare = avail - bw - ml - s.margin.r.of(avail)
+        if spare > 0 {
+            if s.margin.l.auto && s.margin.r.auto {
+                ml = spare / 2
+            } else if s.margin.l.auto {
+                ml = spare
+            } else if p.styles[node].align is .Center && tag(p, node) == "center" {
+                ml += spare / 2
+            }
+        }
+        let h = layout_box(p, mut c, k, bx + ml, top, bw, -1, false)
+        let mb = meet(s.margin.b.of(w), c.after)
+        if h == 0 && top == at + gap {
+            // Nothing between the margins: they meet.
+            above = meet(gap, mb)
+        } else {
+            at = top + h
+            above = mb
+            first = false
+        }
+    }
+    if !run.is_empty() {
+        let h = lines(p, mut c, run, node, x, at + above, w)
+        if h > 0 {
+            at += above + h
+            above = 0
+        }
+    }
+    if marker {
+        bullet(p, mut c, node, x, marked, y)
+    }
+    c.after = above
+    at - y
+}
+
+priv fn bullet(p: Page, mut c: Ctx, node: u64, x: i64, from: u64, y: i64) needs { Fonts } {
+    let s = p.styles[node]
+    if (s.bullets == 0 && s.mark_text == 0) || !s.visible || from >= c.items.len() {
+        return
+    }
+    let drawn = s.mark_text == 0 && s.bullets != 2
+    let text = if s.bullets == 3 { "◦" } else if s.bullets == 4 { "▪" } else { "•" }
+    if s.bullets == 2 {
+        let n: u64 = 1
+        let at = p.doc.nodes[node].prev
+        while at != dom.NONE {
+            if p.doc.nodes[at].kind is .Element && tag(p, at) == "li" {
+                n += 1
+            }
+            at = p.doc.nodes[at].prev
+        }
+        text = "$n. "
+    }
+    if s.mark_text != 0 { text = p.doc.names[s.mark_text].clone() }
+    let base = y + (line_of(mut c, s) + s.font.size * 7 / 10) / 2
+    for i in from..c.items.len() {
+        if c.items[i].paint is .Text {
+            base = c.items[i].y
+            break
+        }
+    }
+    let w = text_width(mut c, s.font, text)
+    // It ends at the border of its element. Dots go a bit apart, as in
+    // Chromium (list_marker.cc): by two thirds of the ascent and 7 pixels.
+    let edge = x - inner(s, 0).l
+    let far = metrics_of(mut c, s.font).up * 2 / 3
+    let at = if drawn { edge - far - 7 - (w - (far + 1) / 2) / 2 } else { edge - w }
+    c.items.push(Item { paint: .Text, x: at, y: base, w: w, h: s.font.size, color: if s.mark_color == 0 { s.color } else { mixed(s.mark_color, s.behind) }, text: text, font: s.font })
+}
+
+// ---- Lines of text ----
+
+/// Flattens inline content into words, spaces and boxes.
+priv fn collect(p: Page, mut c: Ctx, node: u64, mut out: Vec<Piece>, w: i64, x: i64, y: i64, depth: u64) needs { Fonts } {
+    if p.doc.nodes[node].kind is .Text {
+        words(p, mut c, node, mut out)
+        return
+    }
+    let s = p.styles[node]
+    if s.display is .None || depth > 60 {
+        return
+    }
+    if out_of_flow(s) {
+        let mark = put_off(mut c, node, x, y)
+        out.push(Piece { kind: .Mark, node: node, text: "", w: 0, h: 0, from: mark })
+        return
+    }
+    if !(s.float is .None) {
+        // It leaves the line, also from inside a link or the like.
+        place_float(p, mut c, node, x, y, w)
+        return
+    }
+    let name = tag(p, node)
+    if name == "br" {
+        out.push(Piece { kind: .Break, node: node, text: "", w: 0, h: line_of(mut c, s) })
+        return
+    }
+    let boxed = !(s.display is .Inline || s.display is .Contents) || !(media_of(p, node) is .None) || !(s.float is .None)
+    if boxed {
+        let ml = s.margin.l.of(w)
+        let mt = s.margin.t.of(w)
+        let bw = block_width(p, mut c, node, w, true)
+        let from = c.items.len()
+        let field_from = c.fields.len()
+        let h = layout_box(p, mut c, node, ml, mt, bw, -1, true)
+        out.push(Piece {
+            kind: .Box,
+            node: node,
+            text: "",
+            w: std.num.max(bw + ml + s.margin.r.of(w), 0),
+            h: std.num.max(h + mt + s.margin.b.of(w), 0),
+            from: from,
+            to: c.items.len(),
+            field_from: field_from,
+            field_to: c.fields.len(),
+        })
+        return
+    }
+    let e = inner(s, w)
+    let before = e.l + s.margin.l.of(w)
+    let after = e.r + s.margin.r.of(w)
+    if before != 0 {
+        out.push(Piece { kind: .Gap, node: node, text: "", w: before, h: 0 })
+    }
+    let at = p.doc.nodes[node].first_child
+    while at != dom.NONE {
+        if !hidden(p, at) {
+            collect(p, mut c, at, mut out, w, x, y, depth + 1)
+        }
+        at = p.doc.nodes[at].next
+    }
+    if after != 0 {
+        out.push(Piece { kind: .Gap, node: node, text: "", w: after, h: 0 })
+    }
+}
+
+priv fn ends_with_space(out: Vec<Piece>) -> bool {
+    let i = out.len()
+    while i > 0 {
+        i -= 1
+        if out[i].kind is .Space || out[i].kind is .Break {
+            return true
+        }
+        if !(out[i].kind is .Gap || out[i].kind is .Mark) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn words(p: Page, mut c: Ctx, node: u64, mut out: Vec<Piece>) needs { Fonts } {
+    let parent = p.doc.nodes[node].parent
+    let s = p.styles[parent]
+    let keep = s.space is .Pre || s.space is .PreWrap
+    let space = text_width(mut c, s.font, " ")
+    let data = if s.upper { upper(p.doc.nodes[node].data) } else { p.doc.nodes[node].data.clone() }
+    let start: u64 = 0
+    for i in 0..data.len() + 1 {
+        let end = i == data.len()
+        let ch: u8 = if end { ' ' } else { data.byte(i) }
+        if ch > ' ' {
+            continue
+        }
+        if i > start {
+            let word: str = data[start..i].clone()
+            let ww = text_width(mut c, s.font, word)
+            out.push(Piece { kind: .Word, node: parent, text: word, w: ww, h: 0 })
+        }
+        start = i + 1
+        if end {
+            break
+        }
+        if keep && ch == '\n' {
+            out.push(Piece { kind: .Break, node: parent, text: "", w: 0, h: line_of(mut c, s) })
+        } else if keep && ch != '\r' {
+            out.push(Piece { kind: .Space, node: parent, text: " ", w: if ch == '\t' { space * 4 } else { space }, h: 0 })
+        } else if !keep && !ends_with_space(out) {
+            out.push(Piece { kind: .Space, node: parent, text: " ", w: space, h: 0 })
+        }
+    }
+}
+
+/// Breaks a run of inline content into lines. Returns the height used.
+priv fn lines(p: Page, mut c: Ctx, run: Vec<u64>, parent: u64, x: i64, y: i64, w: i64) -> i64 needs { Fonts } {
+    let pieces: Vec<Piece> = []
+    for node in run {
+        collect(p, mut c, node, mut pieces, w, x, y, 0)
+    }
+    let s = p.styles[parent]
+    let at = y
+    let first: u64 = 0
+    let n = pieces.len()
+    while first < n {
+        // Spaces at the start of a line disappear.
+        while first < n && pieces[first].kind is .Space && !(s.space is .Pre || s.space is .PreWrap) {
+            first += 1
+        }
+        if first >= n {
+            break
+        }
+        let span = free(c, x, w, at, line_of(mut c, s))
+        let used: i64 = 0
+        let end = first
+        // Where the line can be cut, and whether it was.
+        let cut: u64 = 0
+        let fits = true
+        while end < n {
+            let kind = pieces[end].kind
+            if kind is .Break {
+                end += 1
+                break
+            }
+            let wraps = p.styles[pieces[end].node].space is .Normal | .PreWrap
+            if kind is .Space && wraps {
+                cut = end + 1
+            } else if kind is .Box && end > first && wraps {
+                cut = end
+            }
+            if used + pieces[end].w > span.most - span.least && !(kind is .Space) {
+                if cut > first {
+                    end = cut
+                    fits = true
+                    break
+                }
+                fits = false
+            }
+            used += pieces[end].w
+            end += 1
+            if kind is .Box && wraps {
+                cut = end
+            }
+        }
+        if !fits && span.most - span.least < w {
+            // Not even one word fits beside the floats.
+            let next = next_bottom(c, at)
+            if next > at {
+                at = next
+                continue
+            }
+        }
+        at += line(p, mut c, pieces, first, end, s, span, at)
+        first = end
+    }
+    at - y
+}
+
+/// How far the background of an element goes in a line.
+@derive(Copy)
+priv struct Backed {
+    node: u64
+    x0: i64
+    x1: i64
+}
+
+/// Emits one line and returns its height.
+priv fn line(p: Page, mut c: Ctx, pieces: Vec<Piece>, from: u64, to: u64, s: Style, span: Range, y: i64) -> i64 needs { Fonts } {
+    let end = to
+    while end > from && (pieces[end - 1].kind is .Space || pieces[end - 1].kind is .Break || pieces[end - 1].kind is .Mark) {
+        end -= 1
+    }
+    // The first that takes space.
+    let lead = from
+    while lead < end && pieces[lead].kind is .Mark {
+        lead += 1
+    }
+    let used: i64 = 0
+    let up: i64 = 0
+    let down: i64 = 0
+    let real = false
+    for i in from..to {
+        let k = pieces[i].kind
+        if i < end {
+            used += pieces[i].w
+        }
+        if k is .Box {
+            let h = pieces[i].h
+            let bs = p.styles[pieces[i].node]
+            let above = if bs.middle || h <= bs.font.size * 3 { h / 2 + bs.font.size * 3 / 10 } else { h }
+            up = std.num.max(up, above)
+            down = std.num.max(down, h - above)
+            real = true
+        } else if !(k is .Gap || k is .Mark) {
+            let ts = p.styles[pieces[i].node]
+            let above = ascent(mut c, ts) + ts.raise
+            up = std.num.max(up, above)
+            down = std.num.max(down, line_of(mut c, ts) - above)
+            real = true
+        }
+    }
+    if !real {
+        let room = std.num.max(span.most - span.least - used, 0)
+        marks(p, mut c, pieces, from, to, span.least + if s.align is .Center { room / 2 } else if s.align is .End { room } else { 0 }, y, y)
+        return 0
+    }
+    if lead < end && pieces[lead].kind is .Word {
+        up = std.num.max(up, ascent(mut c, s))
+        down = std.num.max(down, line_of(mut c, s) - ascent(mut c, s))
+    }
+    let spare = std.num.max(span.most - span.least - used, 0)
+    let x = span.least + if s.align is .Center { spare / 2 } else if s.align is .End { spare } else { 0 }
+    let base = y + up
+    // The backgrounds of the elements in the line, the outer ones first. Each
+    // goes from its first piece to its last one.
+    let backs: Vec<Backed> = []
+    let px = x
+    for i in from..end {
+        let piece = pieces[i]
+        let chain: Vec<u64> = []
+        let at = if piece.kind is .Box { p.doc.nodes[piece.node].parent } else { piece.node }
+        while at != 0 && at != dom.NONE && p.styles[at].display is .Inline {
+            if fills(p.styles[at]) && p.styles[at].visible { chain.push(at) }
+            at = p.doc.nodes[at].parent
+        }
+        while chain.len() > 0 {
+            let node = chain.pop() ?? 0
+            let k: u64 = 0
+            while k < backs.len() && backs[k].node != node {
+                k += 1
+            }
+            // The margin is part of the gap at each end.
+            let own = piece.kind is .Gap && piece.node == node
+            if k == backs.len() {
+                backs.push(Backed { node: node, x0: px + if own { p.styles[node].margin.l.of(0) } else { 0 }, x1: px + piece.w })
+            } else {
+                backs[k].x1 = px + piece.w - if own { p.styles[node].margin.r.of(0) } else { 0 }
+            }
+        }
+        px += piece.w
+    }
+    for b in backs {
+        let bs = p.styles[b.node]
+        let e = inner(bs, 0)
+        let m = metrics_of(mut c, bs.font)
+        if b.x1 > b.x0 {
+            c.items.push(Item { paint: .Fill, x: b.x0, y: base - bs.raise - m.up - e.t, w: b.x1 - b.x0, h: m.up + m.down + e.t + e.b, color: bs.background, radius: bs.radius, square: bs.square, node: if bs.layer.image != 0 || bs.gradient != 0 { b.node } else { 0 } })
+        }
+    }
+    let i = from
+    while i < end {
+        let piece = pieces[i]
+        let ts = p.styles[piece.node]
+        if piece.kind is .Box {
+            let above = if ts.middle || piece.h <= ts.font.size * 3 { piece.h / 2 + ts.font.size * 3 / 10 } else { piece.h }
+            shift(mut c, piece.from, piece.to, piece.field_from, piece.field_to, x, base - above)
+            x += piece.w
+            i += 1
+            continue
+        }
+        if piece.kind is .Gap {
+            x += piece.w
+            i += 1
+            continue
+        }
+        if piece.kind is .Mark {
+            marks(p, mut c, pieces, i, i + 1, x, y, if i > lead { y + up + down } else { y })
+            i += 1
+            continue
+        }
+        // Words of the same element become one item.
+        let node = piece.node
+        let text = ""
+        let tw: i64 = 0
+        while i < end && pieces[i].node == node && (pieces[i].kind is .Word || pieces[i].kind is .Space) {
+            text.push(pieces[i].text)
+            tw += pieces[i].w
+            i += 1
+        }
+        if ts.visible {
+            c.items.push(Item { paint: if ts.ghost { .Nothing } else { .Text }, x: x, y: base - ts.raise, w: tw, h: ts.font.size, color: mixed(ts.color, ts.behind), text: text, font: ts.font, underline: ts.underline, line_color: ts.line_color, link: ts.link, node: piece.node })
+        }
+        x += tw
+    }
+    marks(p, mut c, pieces, end, to, x, y, if end > lead { y + up + down } else { y })
+    up + down
+}
+
+/// Puts the marks among some pieces of a line where the line has got to. A box
+/// that would take a line of its own goes at the start of the one at `below`.
+priv fn marks(p: Page, mut c: Ctx, pieces: Vec<Piece>, from: u64, to: u64, x: i64, y: i64, below: i64) {
+    for i in from..to {
+        if pieces[i].kind is .Mark {
+            let inside = p.styles[pieces[i].node].in_line
+            if inside { c.items[pieces[i].from].x = x }
+            c.items[pieces[i].from].y = if inside { y } else { below }
+        }
+    }
+}
+
+/// Distance from the top of a line of text to its baseline.
+priv fn ascent(mut c: Ctx, s: Style) -> i64 needs { Fonts } {
+    let m = metrics_of(mut c, s.font)
+    let spare = line_of(mut c, s) - m.up - m.down
+    // Rounded down, also when the line is lower than the letters.
+    m.up + if spare < 0 { 0 - (1 - spare) / 2 } else { spare / 2 }
+}
+
+// ---- Flex ----
+
+@derive(Copy)
+priv struct Flexed {
+    node: u64
+    w: i64
+    /// Before its limits, which are `least` and `most`.
+    base: i64
+    least: i64
+    most: i64
+    ml: i64
+    mr: i64
+    h: i64
+    from: u64
+    to: u64
+    field_from: u64
+    field_to: u64
+}
+
+priv fn ordered(p: Page, mut kids: Vec<u64>, s: Style) {
+    kids.sort_by { a, b => p.styles[a].order.cmp(p.styles[b].order) }
+    if s.reverse {
+        kids.reverse()
+    }
+}
+
+priv fn flex_row(p: Page, mut c: Ctx, node: u64, s: Style, x: i64, y: i64, w: i64, room: i64, low: i64) -> i64 needs { Fonts } {
+    let kids = boxes(p, mut c, node, x, y)
+    ordered(p, mut kids, s)
+    let list: Vec<Flexed> = []
+    for k in kids {
+        let ks = style_of(p, k)
+        let r = range_of(p, mut c, k)
+        let ml = ks.margin.l.of(w)
+        let mr = ks.margin.r.of(w)
+        let plus = std.num.max(ks.margin.l.of(0), 0) + std.num.max(ks.margin.r.of(0), 0)
+        let e = inner(ks, w)
+        let extra = if ks.border_box { 0 } else { e.l + e.r }
+        let size = if !ks.basis.auto { ks.basis.of(w) + extra } else if !ks.width.auto { ks.width.of(w) + extra } else { r.most - plus }
+        let least = if ks.clip { e.l + e.r } else { r.least - plus }
+        if !ks.min_w.auto { least = ks.min_w.of(w) + extra }
+        let most = if ks.max_w.auto { 1000000 } else { ks.max_w.of(w) + extra }
+        if !ks.width.auto && ks.min_w.auto { least = std.num.min(least, ks.width.of(w) + extra) }
+        if ks.min_w.auto { least = std.num.min(least, most) }
+        least = std.num.max(least, e.l + e.r)
+        let base = std.num.max(size, e.l + e.r)
+        size = std.num.max(std.num.min(base, most), least)
+        list.push(Flexed { node: k, w: size, base: base, least: least, most: most, ml: ml, mr: mr, h: 0, from: 0, to: 0, field_from: 0, field_to: 0 })
+    }
+    let at = y
+    let first: u64 = 0
+    while first < list.len() {
+        // One line of the container.
+        let end = first
+        let used: i64 = 0
+        while end < list.len() {
+            let need = list[end].w + list[end].ml + list[end].mr + if end > first { s.gap_col } else { 0 }
+            if s.wrap && end > first && used + need > w {
+                break
+            }
+            used += need
+            end += 1
+        }
+        let line: Vec<FlexItem> = []
+        for i in first..end {
+            let ks = style_of(p, list[i].node)
+            line.push(FlexItem { base: list[i].base, hypothetical: list[i].w, flexed: list[i].w, least: list[i].least, most: list[i].most, margins: list[i].ml + list[i].mr, grow: ks.grow, shrink: ks.shrink })
+        }
+        let widths = flex_line(move line, w, s.gap_col)
+        for i in first..end {
+            list[i].w = widths[i - first]
+        }
+        let tall: i64 = 0
+        let total: i64 = 0
+        let autos: i64 = 0
+        for i in first..end {
+            list[i].from = c.items.len()
+            list[i].field_from = c.fields.len()
+            // One that is stretched in a row of a known height has that height,
+            // also for the heights in % inside.
+            let known: i64 = -1
+            if room >= 0 && !s.wrap && p.doc.nodes[list[i].node].kind is .Element {
+                let ks = p.styles[list[i].node]
+                let how = if ks.self_align is .Auto { s.items } else { ks.self_align }
+                let fits = (how is .Stretch || how is .Auto) && !(ks.margin.t.auto || ks.margin.b.auto)
+                if fits && ks.height.auto && ks.max_h.auto && !(ks.display is .Table) && media_of(p, list[i].node) is .None {
+                    known = std.num.max(room - ks.margin.t.of(w) - ks.margin.b.of(w), 0)
+                }
+            }
+            list[i].h = layout_box(p, mut c, list[i].node, 0, 0, list[i].w, known, true)
+            list[i].to = c.items.len()
+            list[i].field_to = c.fields.len()
+            let ks = style_of(p, list[i].node)
+            tall = std.num.max(tall, list[i].h + ks.margin.t.of(w) + ks.margin.b.of(w))
+            total += list[i].w + list[i].ml + list[i].mr + if i > first { s.gap_col } else { 0 }
+            autos += if ks.margin.l.auto { 1 } else { 0 }
+            autos += if ks.margin.r.auto { 1 } else { 0 }
+        }
+        if first == 0 && end == list.len() {
+            tall = if room >= 0 { room } else { std.num.max(tall, low) }
+        }
+        let spare = std.num.max(w - total, 0)
+        let count = (end - first).to_i64()
+        let px = x
+        let between = s.gap_col
+        if autos == 0 {
+            if s.justify is .Center { px += spare / 2 }
+            if s.justify is .End { px += spare }
+            if s.justify is .Between && count > 1 { between += spare / (count - 1) }
+            if s.justify is .Around {
+                px += spare / count / 2
+                between += spare / count
+            }
+            if s.justify is .Evenly {
+                px += spare / (count + 1)
+                between += spare / (count + 1)
+            }
+        }
+        for i in first..end {
+            let f = list[i]
+            let ks = style_of(p, f.node)
+            if ks.margin.l.auto && autos > 0 { px += spare / autos }
+            px += f.ml
+            let how = if ks.self_align is .Auto { s.items } else { ks.self_align }
+            let mt = ks.margin.t.of(w)
+            let mb = ks.margin.b.of(w)
+            let slack = tall - f.h - mt - mb
+            let dy = mt
+            if ks.margin.t.auto && ks.margin.b.auto || how is .Center {
+                dy += slack / 2
+            } else if how is .End || ks.margin.t.auto {
+                dy += slack
+            } else if (how is .Stretch || how is .Auto) && slack > 0 && ks.height.auto && p.doc.nodes[f.node].kind is .Element {
+                stretch(p, mut c, f, tall - mt - mb)
+            }
+            shift(mut c, f.from, f.to, f.field_from, f.field_to, px, at + dy)
+            px += f.w + f.mr + between
+            if ks.margin.r.auto && autos > 0 { px += spare / autos }
+        }
+        at += tall
+        first = end
+        if first < list.len() {
+            at += s.gap_row
+        }
+    }
+    at - y
+}
+
+/// Makes the background of a stretched item reach the full height. Contents
+/// that depend on the height keep the place they had.
+priv fn stretch(p: Page, mut c: Ctx, f: Flexed, h: i64) {
+    let s = p.styles[f.node]
+    if f.from < f.to && fills(s) && c.items[f.from].paint is .Fill && c.items[f.from].w == f.w {
+        c.items[f.from].h = h
+    }
+    // Its borders are the last things drawn.
+    let i = f.to
+    while i > f.from && f.to - i < 4 {
+        i -= 1
+        if !(c.items[i].paint is .Fill) {
+            return
+        }
+        if c.items[i].h == f.h && (c.items[i].w == line_width(s.border_l) || c.items[i].w == line_width(s.border_r)) {
+            c.items[i].h = h
+        } else if c.items[i].w == f.w && c.items[i].h == line_width(s.border_b) && c.items[i].y == f.h - c.items[i].h && f.h > 0 {
+            c.items[i].y = h - c.items[i].h
+        } else if c.items[i].w != f.w {
+            return
+        }
+    }
+}
+
+priv fn flex_column(p: Page, mut c: Ctx, node: u64, s: Style, x: i64, y: i64, w: i64, room: i64) -> i64 needs { Fonts } {
+    let kids = boxes(p, mut c, node, x, y)
+    ordered(p, mut kids, s)
+    let list: Vec<Flexed> = []
+    let total: i64 = 0
+    let grow: i64 = 0
+    for k in kids {
+        let ks = style_of(p, k)
+        let how = if ks.self_align is .Auto { s.items } else { ks.self_align }
+        let auto_side = ks.margin.l.auto || ks.margin.r.auto
+        let fit = !(how is .Stretch || how is .Auto) || auto_side
+        let bw = if p.doc.nodes[k].kind is .Text { w } else { block_width(p, mut c, k, w, fit) }
+        let ml = ks.margin.l.of(w)
+        let spare = w - bw - ml - ks.margin.r.of(w)
+        if how is .Center || (ks.margin.l.auto && ks.margin.r.auto) {
+            ml += spare / 2
+        } else if how is .End || ks.margin.l.auto {
+            ml += spare
+        }
+        let f = Flexed { node: k, w: bw, base: bw, least: 0, most: bw, ml: ml, mr: 0, h: 0, from: c.items.len(), to: 0, field_from: c.fields.len(), field_to: 0 }
+        f.h = layout_box(p, mut c, k, x + ml, 0, bw, -1, true)
+        f.to = c.items.len()
+        f.field_to = c.fields.len()
+        total += f.h + ks.margin.t.of(w) + ks.margin.b.of(w) + if list.is_empty() { 0 } else { s.gap_row }
+        grow += ks.grow
+        list.push(f)
+    }
+    let spare = if room > total { room - total } else { 0 }
+    let at = y
+    let between = s.gap_row
+    let count = list.len().to_i64()
+    if grow == 0 && spare > 0 {
+        if s.justify is .Center { at += spare / 2 }
+        if s.justify is .End { at += spare }
+        if s.justify is .Between && count > 1 { between += spare / (count - 1) }
+    }
+    for f in list {
+        let ks = style_of(p, f.node)
+        at += ks.margin.t.of(w)
+        shift(mut c, f.from, f.to, f.field_from, f.field_to, 0, at)
+        let h = f.h
+        if grow > 0 && ks.grow > 0 {
+            h += spare * ks.grow / grow
+            stretch(p, mut c, f, h)
+        }
+        at += h + ks.margin.b.of(w) + between
+    }
+    std.num.max(at - y - if list.is_empty() { 0 } else { between }, 0)
+}
+
+// ---- Grid ----
+
+@derive(Copy)
+priv struct Cell {
+    node: u64
+    row: u64
+    col: u64
+    rows: u64
+    cols: u64
+}
+
+/// Marks a cell as used. Returns false when it already was.
+priv fn take(mut used: Vec<Vec<bool>>, row: u64, col: u64, cols: u64, span: u64, rows: u64, commit: bool) -> bool {
+    while used.len() < row + rows {
+        let line: Vec<bool> = []
+        for _ in 0..cols {
+            line.push(false)
+        }
+        used.push(line)
+    }
+    for r in row..row + rows {
+        for k in col..std.num.min(col + span, cols) {
+            if used[r][k] && !commit {
+                return false
+            }
+            if commit {
+                used[r][k] = true
+            }
+        }
+    }
+    true
+}
+
+priv fn grid(p: Page, mut c: Ctx, node: u64, s: Style, x: i64, y: i64, w: i64) -> i64 needs { Fonts } {
+    let kids = boxes(p, mut c, node, x, y)
+    ordered(p, mut kids, Style {})
+    let columns: Vec<Track> = p.grids[s.grid].columns.clone()
+    let names: Vec<Vec<u64>> = p.grids[s.grid].areas.clone()
+    let fill = p.grids[s.grid].fill
+    if fill > 0 && columns.len() == 1 {
+        let track = columns[0]
+        let n = std.num.clamp((w + s.gap_col) / (fill + s.gap_col), 1, 40)
+        if track.fr > 0 {
+            n = std.num.min(n, std.num.max(kids.len().to_i64(), 1))
+        }
+        columns.clear()
+        for _ in 0..n {
+            columns.push(track)
+        }
+    }
+    let wide = if names.is_empty() { 1 } else { names[0].len() }
+    while columns.len() < wide {
+        columns.push(Track { size: AUTO, fr: 0, least: AUTO })
+    }
+    let n = columns.len()
+    // Which cell each child goes to.
+    let cells: Vec<Cell> = []
+    let used: Vec<Vec<bool>> = []
+    let row: u64 = 0
+    let col: u64 = 0
+    for k in kids {
+        let ks = style_of(p, k)
+        let cell = Cell { node: k, row: 0, col: 0, rows: 1, cols: 1 }
+        let placed = false
+        if ks.area != 0 {
+            for r in 0..names.len() {
+                for q in 0..names[r].len() {
+                    if names[r][q] == ks.area {
+                        if !placed {
+                            placed = true
+                            cell.row = r
+                            cell.col = q
+                        }
+                        cell.rows = r - cell.row + 1
+                        cell.cols = q - cell.col + 1
+                    }
+                }
+            }
+        }
+        if !placed {
+            cell.cols = std.num.min(ks.col_span.to_u64(), n)
+            cell.rows = std.num.min(ks.row_span.to_u64(), 20)
+            if ks.col_start > 0 {
+                cell.col = std.num.min((ks.col_start - 1).to_u64(), n - 1)
+                cell.row = if ks.row_start > 0 { (ks.row_start - 1).to_u64() } else { row }
+                while ks.row_start == 0 && !take(mut used, cell.row, cell.col, n, cell.cols, cell.rows, false) {
+                    cell.row += 1
+                }
+            } else {
+                loop {
+                    if col + cell.cols > n {
+                        col = 0
+                        row += 1
+                    }
+                    if take(mut used, row, col, n, cell.cols, cell.rows, false) {
+                        break
+                    }
+                    col += 1
+                }
+                cell.row = row
+                cell.col = col
+                col += cell.cols
+            }
+        }
+        let _ = take(mut used, cell.row, cell.col, n, cell.cols, cell.rows, true)
+        cells.push(cell)
+    }
+    let widths = column_widths(p, mut c, columns, cells, w - s.gap_col * (n - 1).to_i64())
+    // Lay everything out, then find how tall each row is.
+    let heights: Vec<i64> = []
+    for i in 0..used.len() {
+        let track = if i < p.grids[s.grid].rows.len() { p.grids[s.grid].rows[i].size } else { AUTO }
+        heights.push(if track.auto { 0 } else { track.px })
+    }
+    let done: Vec<Flexed> = []
+    for cell in cells {
+        let ks = style_of(p, cell.node)
+        let full: i64 = s.gap_col * (cell.cols - 1).to_i64()
+        let left = x
+        for i in 0..std.num.min(cell.col + cell.cols, n) {
+            if i < cell.col { left += widths[i] + s.gap_col } else { full += widths[i] }
+        }
+        let bw = if p.doc.nodes[cell.node].kind is .Text { full } else { block_width(p, mut c, cell.node, full, false) }
+        let ml = ks.margin.l.of(full)
+        let spare = full - bw - ml - ks.margin.r.of(full)
+        if spare > 0 && ks.margin.l.auto {
+            ml += if ks.margin.r.auto { spare / 2 } else { spare }
+        }
+        let f = Flexed { node: cell.node, w: bw, base: bw, least: 0, most: bw, ml: left + ml, mr: 0, h: 0, from: c.items.len(), to: 0, field_from: c.fields.len(), field_to: 0 }
+        f.h = layout_box(p, mut c, cell.node, left + ml, 0, bw, -1, true)
+        f.to = c.items.len()
+        f.field_to = c.fields.len()
+        let need = f.h + ks.margin.t.of(full) + ks.margin.b.of(full)
+        if cell.rows == 1 {
+            heights[cell.row] = std.num.max(heights[cell.row], need)
+        }
+        done.push(f)
+    }
+    // Items over several rows make the last of them taller when needed.
+    for i in 0..cells.len() {
+        if cells[i].rows > 1 {
+            let have = s.gap_row * (cells[i].rows - 1).to_i64()
+            for r in cells[i].row..cells[i].row + cells[i].rows {
+                have += heights[r]
+            }
+            let last = cells[i].row + cells[i].rows - 1
+            heights[last] += std.num.max(done[i].h - have, 0)
+        }
+    }
+    let total: i64 = 0
+    for i in 0..heights.len() {
+        total += heights[i] + if i > 0 { s.gap_row } else { 0 }
+    }
+    for i in 0..cells.len() {
+        let top = y
+        for r in 0..cells[i].row {
+            top += heights[r] + s.gap_row
+        }
+        let ks = style_of(p, cells[i].node)
+        let how = if ks.self_align is .Auto { s.items } else { ks.self_align }
+        let f = done[i]
+        let slack = heights[cells[i].row] - f.h
+        top += ks.margin.t.of(w)
+        if cells[i].rows == 1 && slack > 0 {
+            if how is .Center {
+                top += slack / 2
+            } else if how is .End {
+                top += slack
+            } else if p.doc.nodes[f.node].kind is .Element && ks.height.auto {
+                stretch(p, mut c, f, heights[cells[i].row])
+            }
+        }
+        shift(mut c, f.from, f.to, f.field_from, f.field_to, 0, top)
+    }
+    total
+}
+
+/// Widths of grid columns that share `w` pixels.
+priv fn column_widths(p: Page, mut c: Ctx, columns: Vec<Track>, cells: Vec<Cell>, w: i64) -> Vec<i64> needs { Fonts } {
+    let out: Vec<i64> = []
+    let least: Vec<i64> = []
+    let left = w
+    let shares: i64 = 0
+    for i in 0..columns.len() {
+        let t = columns[i]
+        let size: i64 = 0
+        let floor: i64 = 0
+        if t.size.auto || t.least.auto {
+            for cell in cells {
+                if cell.col == i && cell.cols == 1 {
+                    let r = range_of(p, mut c, cell.node)
+                    size = std.num.max(size, if t.tight { r.least } else { r.most })
+                    floor = std.num.max(floor, r.least)
+                }
+            }
+        }
+        if !t.size.auto {
+            size = t.size.of(w)
+        }
+        if !t.least.auto {
+            floor = t.least.of(w)
+        }
+        if t.fr > 0 {
+            shares += t.fr
+            size = 0
+        } else {
+            size = std.num.max(size, floor)
+        }
+        out.push(size)
+        least.push(floor)
+        left -= size
+    }
+    if shares == 0 {
+        if left != 0 {
+            share_out(columns, mut out, least, left)
+        }
+        return out
+    }
+    if left < 0 {
+        share_out(columns, mut out, least, left)
+    }
+    // Columns whose content needs more than their share keep what they need.
+    let settled: Vec<bool> = []
+    for t in columns {
+        settled.push(t.fr == 0)
+    }
+    for _ in 0..columns.len() + 1 {
+        let changed = false
+        for i in 0..columns.len() {
+            if !settled[i] {
+                out[i] = std.num.max(left, 0) * columns[i].fr / std.num.max(shares, 1)
+            }
+        }
+        for i in 0..columns.len() {
+            if !settled[i] && out[i] < least[i] {
+                out[i] = least[i]
+                settled[i] = true
+                left -= least[i]
+                shares -= columns[i].fr
+                changed = true
+            }
+        }
+        if !changed {
+            break
+        }
+    }
+    out
+}
+/// Gives or takes `left` pixels among the `auto` columns.
+priv fn share_out(columns: Vec<Track>, mut out: Vec<i64>, least: Vec<i64>, left: i64) {
+    let flexible: i64 = 0
+    let autos: i64 = 0
+    for i in 0..columns.len() {
+        if columns[i].size.auto && !columns[i].tight {
+            autos += 1
+        }
+        flexible += std.num.max(out[i] - least[i], 0)
+    }
+    for i in 0..columns.len() {
+        if left > 0 {
+            if columns[i].size.auto && !columns[i].tight {
+                out[i] += left / autos
+            }
+        } else if out[i] > least[i] {
+            out[i] = std.num.max(out[i] + left * (out[i] - least[i]) / flexible, least[i])
+        }
+    }
+}
+
+// ---- Tables ----
+
+priv struct Line {
+    /// The element, or 0 for a row that the page leaves out.
+    node: u64
+    cells: Vec<u64>
+}
+
+/// The rows of a table and, in `others`, what is not one. Cells without a row
+/// around them share one (CSS 2, 17.2.1).
+priv fn rows_of(p: Page, node: u64, mut rows: Vec<Line>, mut others: Vec<u64>, depth: u64) {
+    let kids: Vec<u64> = []
+    children(p, node, mut kids, 0)
+    let open = false
+    for k in kids {
+        if !(p.doc.nodes[k].kind is .Element) {
+            continue
+        }
+        let s = p.styles[k]
+        if s.display is .Cell && !out_of_flow(s) {
+            if !open {
+                rows.push(Line { node: 0, cells: [] })
+                open = true
+            }
+            rows[rows.len() - 1].cells.push(k)
+            continue
+        }
+        open = false
+        if s.display is .Row {
+            let inside: Vec<u64> = []
+            children(p, k, mut inside, 0)
+            let cells: Vec<u64> = []
+            for i in inside {
+                if p.doc.nodes[i].kind is .Element { cells.push(i) }
+            }
+            rows.push(Line { node: k, cells: cells })
+        } else if s.display is .RowGroup && depth < 3 {
+            rows_of(p, k, mut rows, mut others, depth + 1)
+        } else if depth == 0 {
+            others.push(k)
+        }
+    }
+}
+
+priv fn span_of(p: Page, node: u64, name: str) -> u64 {
+    let text = p.doc.attr(node, name) ?? "1"
+    std.num.clamp((number(text.trim()) ?? 1000) / 1000, 1, 100).to_u64()
+}
+
+/// The cells of a table in their places.
+priv fn cells_of(p: Page, rows: Vec<Line>) -> Vec<Cell> {
+    let cells: Vec<Cell> = []
+    let taken: Vec<Vec<u64>> = []
+    for _ in 0..rows.len() + 1 {
+        taken.push([])
+    }
+    for r in 0..rows.len() {
+        let col: u64 = 0
+        for k in rows[r].cells {
+            let busy = true
+            while busy {
+                busy = false
+                for t in taken[r] {
+                    if t == col {
+                        busy = true
+                    }
+                }
+                if busy {
+                    col += 1
+                }
+            }
+            let cell = Cell { node: k, row: r, col: col, rows: std.num.min(span_of(p, k, "rowspan"), rows.len() - r), cols: span_of(p, k, "colspan") }
+            for below in 1..cell.rows {
+                for q in col..col + cell.cols {
+                    taken[r + below].push(q)
+                }
+            }
+            col += cell.cols
+            cells.push(cell)
+        }
+    }
+    cells
+}
+
+priv fn table(p: Page, mut c: Ctx, node: u64, x: i64, y: i64, w: i64) -> i64 needs { Fonts } {
+    let rows: Vec<Line> = []
+    let others: Vec<u64> = []
+    rows_of(p, node, mut rows, mut others, 0)
+    let at = y
+    // Captions and anything else that is not a row go first.
+    for k in others {
+        at += layout_box(p, mut c, k, x, at, w, -1, true)
+    }
+    let cells = cells_of(p, rows)
+    if cells.is_empty() {
+        return at - y
+    }
+    let widths = table_widths(p, mut c, cells, w)
+    let n = widths.len()
+    let heights: Vec<i64> = []
+    for r in 0..rows.len() {
+        let h = p.styles[rows[r].node].height
+        heights.push(if h.auto { 0 } else { h.px })
+    }
+    // Row backgrounds go under the cells, so their items come first.
+    let backs: Vec<u64> = []
+    for r in 0..rows.len() {
+        let rs = p.styles[rows[r].node]
+        backs.push(c.items.len())
+        c.items.push(Item { paint: if rs.background >= 0x01000000 && rs.visible { .Fill } else { .Nothing }, x: x, y: 0, w: 0, h: 0, color: rs.background })
+    }
+    let done: Vec<Flexed> = []
+    for cell in cells {
+        let left = x
+        let full: i64 = 0
+        for i in 0..std.num.min(cell.col + cell.cols, n) {
+            if i < cell.col { left += widths[i] } else { full += widths[i] }
+        }
+        let f = Flexed { node: cell.node, w: full, base: full, least: 0, most: full, ml: left, mr: 0, h: 0, from: c.items.len(), to: 0, field_from: c.fields.len(), field_to: 0 }
+        f.h = layout_box(p, mut c, cell.node, left, 0, full, -1, true)
+        f.to = c.items.len()
+        f.field_to = c.fields.len()
+        if cell.rows == 1 {
+            heights[cell.row] = std.num.max(heights[cell.row], f.h)
+        }
+        done.push(f)
+    }
+    for i in 0..cells.len() {
+        if cells[i].rows > 1 {
+            let have: i64 = 0
+            for r in cells[i].row..cells[i].row + cells[i].rows {
+                have += heights[r]
+            }
+            heights[cells[i].row + cells[i].rows - 1] += std.num.max(done[i].h - have, 0)
+        }
+    }
+    let total: i64 = 0
+    for v in widths {
+        total += v
+    }
+    let tops: Vec<i64> = []
+    for r in 0..rows.len() {
+        tops.push(at)
+        c.items[backs[r]].y = at
+        c.items[backs[r]].w = total
+        c.items[backs[r]].h = heights[r]
+        at += heights[r]
+    }
+    for i in 0..cells.len() {
+        let f = done[i]
+        let tall: i64 = 0
+        for r in cells[i].row..cells[i].row + cells[i].rows {
+            tall += heights[r]
+        }
+        stretch(p, mut c, f, tall)
+        let slack = tall - f.h
+        let inside = f.from
+        // The background stays at the top; the content moves to the middle.
+        if fills(p.styles[f.node]) && f.from < f.to {
+            shift(mut c, f.from, f.from + 1, 0, 0, 0, tops[cells[i].row])
+            inside += 1
+        }
+        let dy = tops[cells[i].row] + if p.styles[f.node].middle { slack / 2 } else { 0 }
+        // So do the borders, which are the last things drawn.
+        let edges = std.num.max(f.to - borders_of(p.styles[f.node]), inside)
+        shift(mut c, inside, edges, f.field_from, f.field_to, 0, dy)
+        shift(mut c, edges, f.to, 0, 0, 0, tops[cells[i].row])
+    }
+    at - y
+}
+
+/// How many items `borders` draws for a box that is not rounded.
+priv fn borders_of(s: Style) -> u64 {
+    let n: u64 = 0
+    if s.visible {
+        n += if line_width(s.border_t) > 0 && s.border_t.color >= 0x01000000 { 1 } else { 0 }
+        n += if line_width(s.border_r) > 0 && s.border_r.color >= 0x01000000 { 1 } else { 0 }
+        n += if line_width(s.border_b) > 0 && s.border_b.color >= 0x01000000 { 1 } else { 0 }
+        n += if line_width(s.border_l) > 0 && s.border_l.color >= 0x01000000 { 1 } else { 0 }
+    }
+    n
+}
+
+/// What the columns of a table need.
+priv struct Columns {
+    least: Vec<i64>
+    most: Vec<i64>
+    /// Whether the page gives the width.
+    set: Vec<bool>
+    /// Whether a cell beside others has a width of 100 %.
+    whole: bool
+}
+
+/// Wider than any window.
+const ALL_THERE_IS: i64 = 30000
+
+/// With `w` 0 the width of the table is not known yet.
+priv fn columns_of(p: Page, mut c: Ctx, cells: Vec<Cell>, w: i64) -> Columns needs { Fonts } {
+    let n: u64 = 0
+    for cell in cells {
+        n = std.num.max(n, cell.col + cell.cols)
+    }
+    let least: Vec<i64> = []
+    let most: Vec<i64> = []
+    let set: Vec<bool> = []
+    for _ in 0..n {
+        least.push(0)
+        most.push(0)
+        set.push(false)
+    }
+    let widest: u64 = 1
+    let whole = false
+    for cell in cells {
+        widest = std.num.max(widest, cell.cols)
+        whole = whole || (n > cell.cols && !p.styles[cell.node].width.auto && p.styles[cell.node].width.pct >= 10000)
+    }
+    // Narrow cells first: wide ones only add what is still missing.
+    for span in 1..widest + 1 {
+        for cell in cells {
+            if cell.cols != span {
+                continue
+            }
+            let r = range_of(p, mut c, cell.node)
+            let s = p.styles[cell.node]
+            if !s.width.auto && s.width.pct > 0 && w > 0 {
+                r.most = std.num.max(s.width.of(w), r.least)
+            }
+            if span == 1 && !s.width.auto {
+                set[cell.col] = true
+            }
+            let have: i64 = 0
+            let have_least: i64 = 0
+            for i in cell.col..cell.col + span {
+                have += most[i]
+                have_least += least[i]
+            }
+            let more = std.num.max(r.most - have, 0)
+            let more_least = std.num.max(r.least - have_least, 0)
+            for i in cell.col..cell.col + span {
+                let left = (cell.col + span - i).to_i64()
+                most[i] += more / left
+                more -= more / left
+                least[i] += more_least / left
+                more_least -= more_least / left
+                most[i] = std.num.max(most[i], least[i])
+            }
+        }
+    }
+    Columns { least: least, most: most, set: set, whole: whole }
+}
+
+priv fn table_widths(p: Page, mut c: Ctx, cells: Vec<Cell>, w: i64) -> Vec<i64> needs { Fonts } {
+    let columns = columns_of(p, mut c, cells, w)
+    let least: Vec<i64> = columns.least.clone()
+    let most: Vec<i64> = columns.most.clone()
+    let n = least.len()
+    let total: i64 = 0
+    let floor: i64 = 0
+    // The columns that can take what is left over.
+    let loose: i64 = 0
+    for i in 0..n {
+        total += most[i]
+        floor += least[i]
+        loose += if columns.set[i] { 0 } else { most[i] }
+    }
+    let out: Vec<i64> = []
+    for i in 0..n {
+        if total <= w && loose > 0 {
+            out.push(most[i] + if columns.set[i] { 0 } else { (w - total) * most[i] / loose })
+        } else if total <= w {
+            out.push(if total > 0 { most[i] + (w - total) * most[i] / total } else { w / n.to_i64() })
+        } else if floor < w {
+            out.push(least[i] + (w - floor) * (most[i] - least[i]) / std.num.max(total - floor, 1))
+        } else {
+            out.push(least[i])
+        }
+    }
+    out
+}
+
+/// Lays out the whole page for a window `width` pixels wide and `height` tall.
+pub fn lay_out(p: Page, width: i64, height: i64) -> Layout needs { Fonts } {
+    let c = Ctx { items: [], fields: [], floats: [], base: 0, pending: [], fonts: [], widths: [], metrics: [], least: [], most: [], depth: 0, vw: width, outer: width, turns: [], tall: height, joined: false, after: 0 }
+    c.least.reserve(p.doc.nodes.len())
+    c.most.reserve(p.doc.nodes.len())
+    for _ in 0..p.doc.nodes.len() {
+        c.least.push(-1)
+        c.most.push(-1)
+    }
+    let bottom: i64 = 0
+    let root = p.doc.nodes[0].first_child
+    while root != dom.NONE {
+        if !hidden(p, root) && p.doc.nodes[root].kind is .Element {
+            let s = p.styles[root]
+            let w = block_width(p, mut c, root, width, false)
+            let ml = if s.margin.l.auto { std.num.max(width - w, 0) / 2 } else { s.margin.l.of(width) }
+            bottom += layout_box(p, mut c, root, ml, bottom, w, -1, true)
+        }
+        root = p.doc.nodes[root].next
+    }
+    // Nested absolute boxes can add more while they are placed.
+    for _ in 0..8u64 {
+        if !c.pending.is_empty() {
+            place_pending(p, mut c, 0, 0, 0, width, height)
+        }
+    }
+    for item in c.items {
+        if item.paint is .Text || item.paint is .Image {
+            bottom = std.num.max(bottom, std.num.min(item.y + item.h, item.clip.y1))
+        }
+    }
+    // What is painted apart goes after the flow, by its `z-index`.
+    let of: Vec<u64> = []
+    let any = false
+    for item in c.items {
+        of.push(item.layer)
+        any = any || item.layer != 0
+    }
+    let items = c.items
+    if any {
+        let sorted: Vec<Item> = []
+        sorted.reserve(items.len())
+        for i in paint_order(p, of) {
+            sorted.push(items[i].clone())
+        }
+        items = sorted
+    }
+    let l = Layout { items: items, reach: [], fields: c.fields, height: std.num.clamp(bottom, 0, 1000000), turns: c.turns }
+    l.reach = reach_of(l)
+    l
+}

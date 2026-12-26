@@ -1,0 +1,136 @@
+// Translated from Chromium:
+// third_party/blink/renderer/core/layout/flex/line_flexer.cc
+// Copyright The Chromium Authors. BSD licence, in LICENSE.chromium.
+
+namespace page
+
+@derive(Copy, Eq)
+priv enum FlexerState { Free, MinViolation, MaxViolation, Frozen }
+
+/// An item of a line. Sizes include its border and padding; `margins` what it
+/// takes besides. Factors are in thousandths.
+@derive(Copy)
+priv struct FlexItem {
+    base: i64
+    hypothetical: i64
+    flexed: i64
+    least: i64
+    most: i64
+    margins: i64
+    grow: i64
+    shrink: i64
+    state: FlexerState = .Free
+    /// The part of the free space it gets, `part / whole`, once those after it
+    /// have got theirs.
+    part: i64 = 0
+    whole: i64 = 1
+}
+
+priv struct LineFlexer {
+    items: Vec<FlexItem>
+    inner: i64
+    gap: i64
+    grows: bool
+    free: i64
+    total: i64
+}
+
+/// Freezes the items in the state `which`, and those frozen before, and works
+/// out again the factors and the free space. `first` is the pass that freezes
+/// the ones that cannot flex.
+priv fn freeze(mut l: LineFlexer, first: bool, which: FlexerState) {
+    l.total = 0
+    let weighted: i64 = 0
+    l.free = l.inner
+    for i in 0..l.items.len() {
+        let t = l.items[i]
+        let factor = if l.grows { t.grow } else { t.shrink }
+        let stop = if first { factor == 0 || (if l.grows { t.base > t.hypothetical } else { t.base < t.hypothetical }) } else { t.state == which }
+        if t.state is .Frozen || stop {
+            l.items[i].state = .Frozen
+            l.free -= t.flexed + t.margins + l.gap
+            continue
+        }
+        l.items[i].state = .Free
+        l.items[i].flexed = t.hypothetical
+        l.total += factor
+        if l.grows {
+            l.items[i].part = factor
+            l.items[i].whole = l.total
+        } else {
+            weighted += factor * t.base
+            l.items[i].part = factor * t.base
+            l.items[i].whole = weighted
+        }
+        l.free -= t.base + t.margins + l.gap
+    }
+    l.free += l.gap
+}
+
+/// `a / b` to the nearest whole number; `b` is more than 0.
+priv fn nearest(a: i64, b: i64) -> i64 {
+    if a < 0 { 0 - (b / 2 - a) / b } else { (a + b / 2) / b }
+}
+
+/// One round. Returns whether another one is needed.
+priv fn resolve_lengths(mut l: LineFlexer, initial: i64) -> bool {
+    // Factors that add up to less than one only share that part of the space.
+    if l.total > 0 && l.total < 1000 {
+        let fraction = initial * l.total / 1000
+        if (if l.grows { fraction < l.free } else { fraction > l.free }) {
+            l.free = fraction
+        }
+    }
+    if if l.grows { l.free <= 0 } else { l.free >= 0 } {
+        return false
+    }
+    // Each one gets its part of what those after it left, so that nothing is
+    // lost to rounding.
+    let violation: i64 = 0
+    let i = l.items.len()
+    while i > 0 {
+        i -= 1
+        let t = l.items[i]
+        if t.state is .Frozen {
+            continue
+        }
+        let extra = if t.part == t.whole { l.free } else if t.whole == 0 { 0 } else { nearest(l.free * t.part, t.whole) }
+        l.free -= extra
+        let size = t.base + extra
+        let fits = std.num.max(std.num.min(size, t.most), t.least)
+        l.items[i].flexed = fits
+        if fits != size {
+            l.items[i].state = if fits < size { .MaxViolation } else { .MinViolation }
+        }
+        violation += fits - size
+    }
+    if violation == 0 {
+        return false
+    }
+    freeze(mut l, false, if violation < 0 { .MaxViolation } else { .MinViolation })
+    true
+}
+
+/// The widths of the items of a line `inner` pixels wide.
+priv fn flex_line(move items: Vec<FlexItem>, inner: i64, gap: i64) -> Vec<i64> {
+    let sum: i64 = 0
+    for t in items {
+        sum += t.hypothetical + t.margins
+    }
+    sum += gap * std.num.max(items.len().to_i64() - 1, 0)
+    let count = items.len()
+    let l = LineFlexer { items: items, inner: inner, gap: gap, grows: sum < inner, free: 0, total: 0 }
+    freeze(mut l, true, .Free)
+    let initial = l.free
+    // Each round freezes one at least.
+    for _ in 0..count + 1 {
+        if !resolve_lengths(mut l, initial) {
+            break
+        }
+    }
+    let out: Vec<i64> = []
+    for t in l.items {
+        out.push(t.flexed)
+    }
+    out
+}

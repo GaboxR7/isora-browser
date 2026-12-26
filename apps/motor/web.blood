@@ -1,0 +1,434 @@
+namespace motor
+
+// How the pages of Chromium are treated: with what options it starts, when a
+// page is drawn, when it has to keep little in memory, when it is stopped and
+// when closed, its zoom, and going back to where it was. `sheets.blood`
+// makes them and `heard.blood` hears what they tell.
+
+/// The first two are pieces of Edge that a page does not need. The rest saves a spare process, does not
+/// hold files of pages already used in memory (they stay on disk), makes
+/// scripts prefer memory over speed, lets a video that was asked for start on
+/// its own, draws with one thread and the older of Skia's two ways, which ask
+/// for some 25 MB less, and keeps 40 MB of video already seen or to come instead
+/// of 150.
+const STARTS_WITH: str = "--disable-features=msWebOOUI,msPdfOOUI,SpareRendererForSitePerProcess,MemoryCacheStrongReference --js-flags=--optimize-for-size --autoplay-policy=no-user-gesture-required --process-per-site --num-raster-threads=1 --disable-skia-graphite --mse-video-buffer-size-limit-mb=40 --mse-audio-buffer-size-limit-mb=6"
+
+/// Runs in each page. Tells which clicks open their link in a tab behind, and
+/// when the user first touches a page: `heard.blood` waits for both words.
+const BEHIND: str = "for (const t of ['pointerdown', 'keydown']) addEventListener(t, e => { if (e.isTrusted) window.chrome?.webview?.postMessage('isora:toque') }, { capture: true, once: true }); addEventListener('mouseup', e => { if (e.isTrusted && !e.shiftKey && (e.button === 1 || e.ctrlKey)) window.chrome?.webview?.postMessage('isora:detras') }, true)"
+
+/// What a page out of sight is doing: 2 something plays, 1 the user wrote
+/// something that was not sent, 3 a video is halfway, 0 nothing. Then, how far
+/// down it is.
+const BUSY: str = "([...document.querySelectorAll('video,audio')].some(m => !m.paused) ? 2 : ([...document.querySelectorAll('textarea,input:not([type=hidden],[type=search],[type=checkbox],[type=radio],[name=q],[name=search_query])')].some(e => e.value !== e.defaultValue) || [...document.querySelectorAll('[contenteditable]:not([contenteditable=false])')].some(e => e.textContent.trim())) ? 1 : [...document.querySelectorAll('video')].some(m => m.currentTime > 5 && !m.ended && m.duration > 30) ? 3 : 0) + ' ' + Math.round(scrollY)"
+
+const LEAVE_FULL: str = "document.exitFullscreen()"
+const HUSH: str = "document.querySelectorAll('video,audio').forEach(m => m.pause())"
+
+/// How long after going to another page it is told to keep little in memory.
+/// Once is enough: asking again and again made what it uses go up and down by
+/// hundreds of MB, and it ended at the same.
+const LEAN_AFTER: u64 = 2000
+
+/// Only a window that stays on top for this long counts as covering ours.
+const COVERED_FOR: u64 = 1500
+
+/// How long until a page that plays, or that could not be stopped, is asked
+/// again.
+const AGAIN_PLAYS: u64 = 30000
+const AGAIN_FAILED: u64 = 60000
+
+/// Where a page is on its way to be stopped: not asked, asked what it does,
+/// asked to stop, and stopped.
+const AWAKE: u32 = 0
+const ASKING: u32 = 1
+const STOPPING: u32 = 2
+const STOPPED: u32 = 3
+
+/// For `rest_web`: it has to stay, there is something to wait for, it is time to
+/// close it, or it is stopped.
+const HAS_TO_STAY: u32 = 0
+const WAITS: u32 = 1
+const TO_CLOSE: u32 = 2
+const RESTS: u32 = 3
+
+/// The steps of Chrome's zoom, in hundredths.
+const ZOOMS: str = "25 33 50 67 75 80 90 100 110 125 150 175 200 250 300 400"
+
+/// Places remembered of pages closed to save memory.
+const MOST_PLACES: u64 = 50
+
+const NEVER: u32 = 0xFFFFFFFF
+
+/// What is known of a page of `Web`. Times are those of `Web.now`; 0 is never.
+@derive(Copy)
+pub struct Mind {
+    /// Since when it is out of sight.
+    asleep: u64
+    /// Since when another window hides all of ours, and whether it stopped being
+    /// drawn for that.
+    hidden: u64
+    undrawn: bool
+    /// It was told to keep little in memory, and when it will be.
+    lean: bool
+    lean_at: u64
+    /// When the memory of its programs is to be looked at, and how far that is:
+    /// `cold.blood` keeps both.
+    look_at: u64
+    settled: i64
+    /// How far it is on its way to be stopped, and not to be asked before.
+    nap: u32
+    next: u64
+    /// It holds text that was not sent, or a video halfway.
+    unsent: bool
+    halfway: bool
+    /// How far down it was when it stopped, and where it has to go once loaded.
+    place: i64
+    back_to: i64
+    /// The user silenced the tab.
+    muted: bool
+}
+
+/// Where a page closed for being out of sight was.
+pub struct Place {
+    url: str
+    y: i64
+}
+
+/// Seconds out of sight until a page is stopped, until it is closed, and until
+/// it is closed if it has a video halfway, which would start again.
+@derive(Copy)
+pub struct Limits {
+    patience: u64
+    discard: u64
+    video: u64
+}
+
+/// A page that has just been opened, in sight.
+priv fn new_mind(now: u64) -> Mind {
+    Mind { asleep: 0, hidden: 0, undrawn: false, lean: false, lean_at: now + LEAN_AFTER, look_at: now, settled: STARTED, nap: AWAKE, next: now, unsent: false, halfway: false, place: 0, back_to: 0, muted: false }
+}
+
+/// With what Chromium starts. The checks make no sound.
+priv fn start_args(hidden: bool) -> str {
+    if hidden { "$STARTS_WITH --mute-audio" } else { STARTS_WITH.clone() }
+}
+
+/// Shows a page or puts it out of sight, where it is not drawn and keeps less in
+/// memory. Its scripts and its sound go on.
+priv fn sleep_web(mut m: Mind, web: u64, asleep: bool) needs { Web } {
+    if (m.asleep != 0) == asleep {
+        return
+    }
+    let now = Web.now()
+    let back = m.back_to
+    let muted = m.muted
+    // Showing a page starts it again by itself.
+    m = new_mind(now)
+    m.back_to = back
+    m.muted = muted
+    m.asleep = if asleep { now } else { 0 }
+    page_show(web, !asleep)
+    page_level(web, asleep)
+}
+
+/// Another page, or another video, needs its memory at first.
+priv fn went_on(mut m: Mind, web: u64) needs { Web } {
+    let now = Web.now()
+    m.lean_at = now + LEAN_AFTER
+    m.settled = STARTED
+    m.look_at = now
+    if m.lean && m.asleep == 0 {
+        page_level(web, false)
+    }
+    m.lean = false
+}
+
+/// Whether this window is in use and there was a key, a click or a move of the
+/// mouse less than `ms` ago.
+priv fn touched_in(window: u64, ms: u32) -> bool needs { Web } {
+    if Web.front() != window {
+        return false
+    }
+    let last: Vec<u32> = [8, 0]
+    if Web.last_input(mut last.items.slice_mut(0, 2)) == 0 {
+        return false
+    }
+    // Both start again from 0 after 49 days.
+    let passed = (Web.ticks().to_u64() + 0x100000000 - last[1].to_u64()) % 0x100000000
+    passed < ms.to_u64()
+}
+
+/// Once the page in sight is loaded, asks Chromium to keep little in memory,
+/// also while a video plays. `went_on` undoes it. Returns the milliseconds until
+/// there is something to do again.
+priv fn lean_web(mut m: Mind, web: u64, window: u64) -> u32 needs { Web } {
+    if m.asleep != 0 {
+        return NEVER
+    }
+    let now = Web.now()
+    let look = until(m.look_at, now)
+    if m.lean {
+        // `cool` gives it room as soon as it is used.
+        return if Web.front() == window { std.num.min(look, LOOK_USED) } else { look }
+    }
+    if m.lean_at > now {
+        return std.num.min(look, until(m.lean_at, now))
+    }
+    // Not in the middle of something the user does here.
+    if page_loading(web) || touched_in(window, 3000) {
+        return std.num.min(look, 1500)
+    }
+    // Only a change of level is heard.
+    page_level(web, false)
+    page_level(web, true)
+    m.lean = true
+    m.settled = ASKED
+    m.look_at = now
+    1
+}
+
+priv fn until(at: u64, now: u64) -> u32 {
+    if at > now { (at - now).to_u32() + 1 } else { 1 }
+}
+
+/// While another window hides all of ours, like a game in full screen, the page
+/// is not drawn and its video not decoded. Its scripts and its sound go on, and
+/// it is never stopped for this. Returns the milliseconds until it has to be
+/// looked at again.
+priv fn cover_web(mut m: Mind, web: u64, window: u64) -> u32 needs { Web } {
+    if m.asleep != 0 {
+        return NEVER
+    }
+    if !covered(window) {
+        m.hidden = 0
+        if m.undrawn {
+            m.undrawn = false
+            page_show(web, true)
+        }
+        // While it is used, nothing can cover it.
+        return if Web.front() == window { NEVER } else { 2000 }
+    }
+    let now = Web.now()
+    if m.hidden == 0 {
+        m.hidden = now
+    }
+    // Not for a window that only passes by.
+    if !m.undrawn && now >= m.hidden + COVERED_FOR {
+        m.undrawn = true
+        page_show(web, false)
+    }
+    // To be back as soon as it is seen.
+    if m.undrawn { 200 } else { 800 }
+}
+
+/// Left, top, right and bottom of what both have, or nothing.
+priv fn common(a: Vec<i32>, b: Vec<i32>) -> Vec<i32> {
+    let r: Vec<i32> = [std.num.max(a[0], b[0]), std.num.max(a[1], b[1]), std.num.min(a[2], b[2]), std.num.min(a[3], b[3])]
+    if r[0] < r[2] && r[1] < r[3] { r } else { [] }
+}
+
+priv fn holds(over: Vec<i32>, r: Vec<i32>) -> bool {
+    over[0] <= r[0] && over[1] <= r[1] && over[2] >= r[2] && over[3] >= r[3]
+}
+
+/// Whether a single window of another program hides all of this one, as a game
+/// in full screen does.
+priv fn covered(window: u64) -> bool needs { Web } {
+    let r: Vec<i32> = [0, 0, 0, 0]
+    let from: Vec<i32> = [0, 0]
+    if Web.front() == window || Web.inside(window, mut r.items.slice_mut(0, 4)) == 0 || Web.on_screen(window, mut from.items.slice_mut(0, 2)) == 0 {
+        return false
+    }
+    // All the screens together: 76 and 77 are where they start, 78 and 79 their size.
+    let x = Web.metric(76)
+    let y = Web.metric(77)
+    let ours = common([from[0], from[1], from[0] + r[2], from[1] + r[3]], [x, y, x + Web.metric(78), y + Web.metric(79)])
+    if ours.is_empty() {
+        return false
+    }
+    let own = Web.own_id()
+    let above = window
+    // They change while they are looked at, so not forever.
+    for _ in 0..2000 {
+        // The one just above.
+        above = Web.beside(above, 3)
+        if above == 0 {
+            return false
+        }
+        let id: Vec<u32> = [0]
+        let _ = Web.owner(above, mut id.items.slice_mut(0, 1))
+        if id[0] == own || !solid(above) {
+            continue
+        }
+        let over: Vec<i32> = [0, 0, 0, 0]
+        if Web.edges(above, 9, mut over.items.slice_mut(0, 4), 16) == 0 && holds(over, ours) {
+            return true
+        }
+    }
+    false
+}
+
+/// A window that nothing can be seen through. Those that might let something
+/// through, like the ones games are given to show messages on top, do not count.
+priv fn solid(window: u64) -> bool needs { Web } {
+    // `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP`.
+    if Web.visible(window) == 0 || Web.iconic(window) != 0 || (Web.style(window, -20) & 0x280020) != 0 {
+        return false
+    }
+    let cloaked: Vec<i32> = [0]
+    let _ = Web.edges(window, 14, mut cloaked.items.slice_mut(0, 1), 4)
+    let shape: Vec<i32> = [0, 0, 0, 0]
+    // Without a shape of its own this fails.
+    cloaked[0] == 0 && Web.shape(window, mut shape.items.slice_mut(0, 4)) == 0
+}
+
+/// Stops the scripts of a page that has been out of sight and silent for a
+/// while. It goes on where it was when it is shown again.
+priv fn rest_web(mut m: Mind, web: u64, limits: Limits) -> u32 needs { Web } {
+    if m.asleep == 0 {
+        return HAS_TO_STAY
+    }
+    let now = Web.now()
+    if m.nap == AWAKE {
+        if now < m.asleep + limits.patience * 1000 || now < m.next {
+            return WAITS
+        }
+        if page_sounds(web) {
+            m.next = now + AGAIN_PLAYS
+        } else {
+            page_ask(web, BUSY)
+            m.nap = ASKING
+        }
+        return WAITS
+    }
+    if m.nap == ASKING {
+        let said = page_answer(web)
+        if said.is_empty() {
+            return WAITS
+        }
+        if take_answer(mut m, said) {
+            page_sleep(web)
+            m.nap = STOPPING
+        } else {
+            // A video without sound is also something going on.
+            m.nap = AWAKE
+            m.next = now + AGAIN_PLAYS
+        }
+        return WAITS
+    }
+    if m.nap == STOPPING {
+        let how = cell_of(web, P_SLEPT)
+        if how == 0 {
+            return WAITS
+        }
+        if how != 1 {
+            m.nap = AWAKE
+            m.next = now + AGAIN_FAILED
+            return WAITS
+        }
+        m.nap = STOPPED
+    }
+    if m.unsent {
+        return HAS_TO_STAY
+    }
+    let limit = if m.halfway { limits.video } else { limits.discard }
+    if now >= m.asleep + limit * 1000 { TO_CLOSE } else { RESTS }
+}
+
+/// Reads what `BUSY` said, and returns whether the page can be stopped. If it is
+/// not understood, the page is taken to hold something of the user.
+priv fn take_answer(mut m: Mind, said: str) -> bool {
+    let parts = said.replace("\"", "").split(" ")
+    let known = parts.len() == 2 && (parts[0] == "0" || parts[0] == "2" || parts[0] == "3")
+    m.unsent = !known
+    m.halfway = known && parts[0] == "3"
+    m.place = if parts.len() == 2 && !parts[1].starts_with("-") { number(parts[1]).to_i64() } else { 0 }
+    !(known && parts[0] == "2")
+}
+
+/// Remembers where a page was that is about to be closed.
+priv fn keep_place(mut places: Vec<Place>, url: str, y: i64) {
+    if y <= 0 || url.is_empty() {
+        return
+    }
+    let _ = take_place(mut places, url)
+    places.push(Place { url: url.clone(), y: y })
+    if places.len() > MOST_PLACES {
+        let _ = places.remove(0) ?? Place { url: "", y: 0 }
+    }
+}
+
+/// Where a page was, once, or 0.
+priv fn take_place(mut places: Vec<Place>, url: str) -> i64 {
+    for i in 0..places.len() {
+        if places[i].url == url {
+            let y = places[i].y
+            let _ = places.remove(i) ?? Place { url: "", y: 0 }
+            return y
+        }
+    }
+    0
+}
+
+/// Goes down to where the page was, unless the user moves first.
+priv fn go_down(mut m: Mind, web: u64) needs { Web } {
+    run_in(web, "(y => { if (location.hash || scrollY) return; let n = 0; const t = setInterval(() => { scrollTo(0, y); if (Math.abs(scrollY - y) < 5 || ++n > 20) clearInterval(t) }, 150); for (const e of ['wheel', 'keydown', 'pointerdown']) addEventListener(e, () => clearInterval(t), { once: true, passive: true }) })(${m.back_to})")
+    m.back_to = 0
+}
+
+/// The zoom after `now`: 20 is larger, 21 smaller, and else the usual one.
+priv fn next_zoom(now: u32, what: u32) -> u32 {
+    if what != 20 && what != 21 {
+        return 100
+    }
+    let best: u32 = if what == 20 { 400 } else { 25 }
+    for step in ZOOMS.split(" ") {
+        let z = number(step).to_u32()
+        if what == 20 && z > now + 1 {
+            return z
+        }
+        if what == 21 && z + 1 < now {
+            best = z
+        }
+    }
+    best
+}
+
+test "the zoom goes by the steps of Chrome" {
+    assert next_zoom(100, 20) == 110 && next_zoom(100, 21) == 90 && next_zoom(110, 22) == 100
+    assert next_zoom(400, 20) == 400 && next_zoom(25, 21) == 25 && next_zoom(33, 20) == 50 && next_zoom(67, 21) == 50
+    // Between two, after pinching.
+    assert next_zoom(105, 20) == 110 && next_zoom(105, 21) == 100
+}
+
+test "what a page says decides whether it is stopped" {
+    let m = new_mind(1000)
+    assert take_answer(mut m, "\"0 1200\"") && !m.unsent && !m.halfway && m.place == 1200
+    assert take_answer(mut m, "\"3 7\"") && m.halfway && !m.unsent
+    assert !take_answer(mut m, "\"2 0\"")
+    assert take_answer(mut m, "\"1 0\"") && m.unsent && !m.halfway
+    assert take_answer(mut m, "-") && m.unsent && m.place == 0
+    assert take_answer(mut m, "null") && m.unsent
+}
+
+test "places are remembered once and not without end" {
+    let places: Vec<Place> = []
+    keep_place(mut places, "https://a.es/", 0)
+    keep_place(mut places, "", 5)
+    assert places.is_empty()
+    keep_place(mut places, "https://a.es/", 5)
+    keep_place(mut places, "https://a.es/", 9)
+    assert places.len() == 1 && take_place(mut places, "https://a.es/") == 9 && take_place(mut places, "https://a.es/") == 0
+    for i in 0..60 { keep_place(mut places, "https://a.es/$i", 1) }
+    assert places.len() == MOST_PLACES && take_place(mut places, "https://a.es/9") == 0 && take_place(mut places, "https://a.es/10") == 1
+}
+
+test "only a window that holds all of ours covers it" {
+    let screen: Vec<i32> = [0, 0, 2560, 1440]
+    // The part out of the screens does not matter.
+    let ours = common([-8, -8, 2568, 1448], screen)
+    assert holds(screen, ours) && !holds([1, 0, 2560, 1440], ours)
+    assert common([3000, 0, 3100, 50], screen).is_empty()
+    assert until(1500, 1000) == 501 && until(900, 1000) == 1
+}

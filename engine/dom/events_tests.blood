@@ -1,0 +1,135 @@
+namespace dom
+
+// Tree used below: document(0) > outer > inner. Handler numbers name the node
+// (0, 1, 2) in the units digit and capture (1) or bubble (2) in the tens.
+priv struct Fixture {
+    doc: dom.Document
+    events: dom.EventListeners
+    outer: u64
+    inner: u64
+}
+
+priv fn fixture() -> Fixture {
+    let doc = dom.Document.new()
+    let outer = doc.create_element("div")
+    let inner = doc.create_element("b")
+    try {
+        doc.append_child(0, outer)?
+        doc.append_child(outer, inner)?
+    } catch {
+        dom.HierarchyError { .. } => { assert false },
+    }
+    let events = dom.EventListeners.new()
+    let nodes: Vec<u64> = [0, outer, inner]
+    for i in 0..nodes.len() {
+        events.add(nodes[i], "click", 20 + i, dom.ListenerOptions {})
+        events.add(nodes[i], "click", 10 + i, dom.ListenerOptions { capture: true })
+    }
+    Fixture { doc: doc, events: events, outer: outer, inner: inner }
+}
+
+/// Handlers in call order, each with its phase: c, t or b.
+priv fn trace(mut f: Fixture, mut run: dom.EventRun) -> str {
+    let out = ""
+    while run.next(mut f.events) is .Some(call) {
+        out.push("${call.handler}")
+        out.push(if call.phase is .Capturing { "c " } else if call.phase is .AtTarget { "t " } else { "b " })
+    }
+    out
+}
+
+test "capture, target, then bubble" {
+    let f = fixture()
+    let run = f.doc.start_event(f.inner, "click", dom.EventInit { bubbles: true })
+    assert trace(mut f, mut run) == "10c 11c 12t 22t 21b 20b "
+}
+
+test "a non-bubbling event still captures and reaches the target" {
+    let f = fixture()
+    let run = f.doc.start_event(f.inner, "click", dom.EventInit {})
+    assert trace(mut f, mut run) == "10c 11c 12t 22t "
+}
+
+test "other event names and detached trees" {
+    let f = fixture()
+    let other = f.doc.start_event(f.inner, "keydown", dom.EventInit { bubbles: true })
+    assert trace(mut f, mut other) == ""
+    f.doc.detach(f.outer)
+    let run = f.doc.start_event(f.inner, "click", dom.EventInit { bubbles: true })
+    assert trace(mut f, mut run) == "11c 12t 22t 21b "
+}
+
+test "stop_propagation finishes the current node" {
+    let f = fixture()
+    f.events.add(f.outer, "click", 31, dom.ListenerOptions { capture: true })
+    let run = f.doc.start_event(f.inner, "click", dom.EventInit { bubbles: true })
+    let seen = ""
+    while run.next(mut f.events) is .Some(call) {
+        seen.push("${call.handler} ")
+        if call.handler == 11 {
+            run.stop_propagation()
+        }
+    }
+    assert seen == "10 11 31 "
+}
+
+test "stop_immediate_propagation ends at once" {
+    let f = fixture()
+    f.events.add(f.outer, "click", 31, dom.ListenerOptions { capture: true })
+    let run = f.doc.start_event(f.inner, "click", dom.EventInit { bubbles: true })
+    let seen = ""
+    while run.next(mut f.events) is .Some(call) {
+        seen.push("${call.handler} ")
+        if call.handler == 11 {
+            run.stop_immediate_propagation()
+        }
+    }
+    assert seen == "10 11 "
+}
+
+test "once, duplicates and removal" {
+    let f = fixture()
+    f.events.add(f.inner, "click", 40, dom.ListenerOptions { once: true })
+    f.events.add(f.inner, "click", 22, dom.ListenerOptions {})
+    let first = f.doc.start_event(f.inner, "click", dom.EventInit {})
+    assert trace(mut f, mut first) == "10c 11c 12t 22t 40t "
+    f.events.remove(f.inner, "click", 22, false)
+    let second = f.doc.start_event(f.inner, "click", dom.EventInit {})
+    assert trace(mut f, mut second) == "10c 11c 12t "
+}
+
+test "changes made by a handler during dispatch" {
+    let f = fixture()
+    let run = f.doc.start_event(f.inner, "click", dom.EventInit { bubbles: true })
+    let seen = ""
+    while run.next(mut f.events) is .Some(call) {
+        seen.push("${call.handler} ")
+        if call.handler == 10 {
+            // Moving the target does not change the path.
+            f.doc.detach(f.inner)
+            // Removed before its turn: not called. Added to a later node: called.
+            f.events.remove(f.outer, "click", 11, true)
+            f.events.add(f.outer, "click", 51, dom.ListenerOptions {})
+            // Added to the node being visited: not called in this pass.
+            f.events.add(0, "click", 52, dom.ListenerOptions { capture: true })
+        }
+    }
+    assert seen == "10 12 22 21 51 20 "
+}
+
+test "prevent_default needs a cancelable event and an active listener" {
+    let f = fixture()
+    let plain = f.doc.start_event(f.inner, "click", dom.EventInit {})
+    plain.prevent_default()
+    assert !plain.default_prevented()
+
+    f.events.add(f.inner, "wheel", 60, dom.ListenerOptions { passive: true })
+    f.events.add(f.inner, "wheel", 61, dom.ListenerOptions {})
+    let run = f.doc.start_event(f.inner, "wheel", dom.EventInit { cancelable: true })
+    let states = ""
+    while run.next(mut f.events) is .Some(_) {
+        run.prevent_default()
+        states.push(if run.default_prevented() { "y" } else { "n" })
+    }
+    assert states == "ny"
+}

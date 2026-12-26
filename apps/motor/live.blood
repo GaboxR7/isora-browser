@@ -1,0 +1,186 @@
+namespace motor
+
+// Pages whose scripts run. The scripts and their tree are in `live.rs`, on a
+// thread of their own; here the tree gets its styles and is drawn again each
+// time they change it, and clicks and keys are sent to them.
+
+/// Most pictures that a page can ask for in all.
+const MAX_TRIED: u64 = 240
+
+/// Starts the scripts of a page that has just been loaded.
+priv fn start_scripts(session: u64, mut l: Loaded, source: str, width: i64, window: u64) needs { Bridge } {
+    l.live = Bridge.live_open(session, std.bytes.of_str(l.url), l.url.len(), std.bytes.of_str(source), source.len(), width.to_u32(), window)
+    l.page.live = l.live != 0
+}
+
+/// Puts the tree that the scripts left in the place of the old one.
+priv fn redress(session: u64, mut l: Loaded, records: str, width: i64) needs { Bridge } {
+    let doc = document(records)
+    dress_again(session, mut l, move doc, true, width)
+}
+
+/// Opens or closes the `details` around a `summary`, in a page without scripts.
+priv fn open_details(session: u64, mut l: Loaded, summary: u64, width: i64) needs { Bridge } {
+    let doc = l.page.doc.clone()
+    let node = doc.nodes[summary].parent
+    if doc.attr(node, "open") is .None {
+        doc.set_attr(node, "open", "")
+    } else {
+        let kept: Vec<dom.Attr> = []
+        for a in doc.nodes[node].attrs {
+            if doc.names[a.name] != "open" { kept.push(a.clone()) }
+        }
+        doc.nodes[node].attrs = kept
+    }
+    dress_again(session, mut l, move doc, false, width)
+}
+
+/// Works out the page again for a tree that has changed.
+priv fn dress_again(session: u64, mut l: Loaded, move doc: dom.Document, live: bool, width: i64) needs { Bridge } {
+    if doc.query(0, "title") is .Some(t) {
+        l.title = doc.text_content(t).trim().clone()
+    }
+    let url = l.url.clone()
+    let styles = sheets(session, doc, url, mut l.sheets)
+    l.page = page.prepare(move doc, styles, width)
+    l.page.live = live
+    dress(mut l)
+    let all = find_fonts(l.page, url)
+    for w in find_pictures(mut l.page, url) {
+        all.push(w.clone())
+    }
+    for w in all {
+        let known = l.tried.len() + l.next.len() >= MAX_TRIED
+        for t in l.tried {
+            known = known || t == w
+        }
+        for t in l.next {
+            known = known || t == w
+        }
+        for t in l.wanted {
+            known = known || t == w
+        }
+        if known {
+            continue
+        }
+        if l.fetch == 0 {
+            l.wanted.push(w.clone())
+        } else {
+            l.next.push(w.clone())
+        }
+    }
+    for i in 0..l.pictures.len() {
+        let _ = measure(mut l.page, url, l.pictures[i])
+    }
+    // A video that is there already goes on.
+    let videos = find_videos(mut l.page, url)
+    let same = videos.len() == l.videos.len()
+    for i in 0..videos.len() {
+        same = same && videos[i].url == l.videos[i].url
+    }
+    if same {
+        for i in 0..videos.len() {
+            l.videos[i].node = videos[i].node
+        }
+    } else {
+        let playing = false
+        for v in l.videos {
+            playing = playing || v.handle != 0
+        }
+        if !playing {
+            l.videos = videos
+        }
+    }
+}
+
+/// The next thing that the scripts tell, or "".
+priv fn next_news(live: u64) -> str needs { Bridge } {
+    let have: u64 = 65536
+    let bytes: Vec<u8> = []
+    loop {
+        room(mut bytes, have)
+        let n = Bridge.live_news(live, mut bytes.items.slice_mut(0, have), have)
+        if n <= have {
+            return text_of(bytes, n)
+        }
+        have = n
+    }
+}
+
+/// Follows the scripts of the page that is shown. Those of the other tabs are
+/// followed when they are shown. Returns whether there may be more.
+priv fn follow_live(mut s: State) -> bool needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let live = s.tabs[s.at].loaded.live
+    if live == 0 || s.tabs[s.at].web != 0 {
+        return false
+    }
+    let news = next_news(live)
+    if news.is_empty() {
+        return false
+    }
+    let rest: str = news[1..news.len()].clone()
+    if news.starts_with("G") {
+        go(mut s, rest)
+        return false
+    }
+    redress(s.session, mut s.tabs[s.at].loaded, rest, s.w)
+    if s.focus is .Field {
+        let place = Bridge.live_place(live, s.field)
+        s.field = place / 2
+        if s.field == 0 {
+            s.focus = .None
+        } else if place % 2 == 1 {
+            s.tabs[s.at].loaded.page.doc.set_attr(s.field, "value", s.text.clone())
+        } else {
+            let now = s.tabs[s.at].loaded.page.doc.attr(s.field, "value") ?? s.tabs[s.at].loaded.page.doc.text_content(s.field)
+            if now != s.text {
+                edit(mut s, now)
+            }
+        }
+    }
+    let title = s.tabs[s.at].loaded.title.clone()
+    if !title.is_empty() && title != s.tabs[s.at].title {
+        named(mut s, title)
+    }
+    relayout(mut s)
+    let scroll = s.tabs[s.at].scroll
+    move_to(mut s, scroll)
+    s.dirty = true
+    true
+}
+
+/// The element on top at a point of the page, or 0.
+priv fn node_at(l: page.Layout, x: i64, y: i64) -> u64 {
+    let found: u64 = 0
+    for i in l.items {
+        if i.node == 0 || x < i.clip.x0 || x > i.clip.x1 || y < i.clip.y0 || y > i.clip.y1 {
+            continue
+        }
+        let top = if i.paint is .Text { i.y - i.h } else { i.y }
+        let tall = if i.paint is .Text { i.h * 13 / 10 } else { i.h }
+        if within(x, y, i.x, top, i.w, tall) {
+            found = i.node
+        }
+    }
+    found
+}
+
+/// Loads a page and runs its scripts for `ms`, to draw it to a file.
+priv fn load_live(session: u64, url: str, width: i64, ms: u32) -> Loaded needs { WinHttp, Bridge } {
+    let reply = receive_text(start(session, url))
+    let l = load_from(session, url, reply.body, !reply.ok, width)
+    start_scripts(session, mut l, reply.body, width, 0)
+    let turns = ms / 250
+    while l.live != 0 && turns > 0 {
+        turns -= 1
+        if Bridge.live_wait(l.live, 250) == 0 {
+            continue
+        }
+        let news = next_news(l.live)
+        if news.starts_with("P") {
+            let rest: str = news[1..news.len()].clone()
+            redress(session, mut l, rest, width)
+        }
+    }
+    l
+}

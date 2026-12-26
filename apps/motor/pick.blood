@@ -1,0 +1,222 @@
+namespace motor
+
+// Which engine shows a page: our own, in Blood, or Chromium. Ours takes a tenth
+// of the memory but not every page comes out like in Chromium, so it only gets
+// those that were compared, and the sites the user asks for.
+
+/// A site and whether the user wants our engine for it.
+pub struct Choice {
+    site: str
+    ours: bool
+}
+
+/// The server, without `www.`, and the path with its query.
+pub struct Site {
+    host: str
+    path: str
+}
+
+const CHOICES: str = "motores.txt"
+
+/// What Chromium shows, what ours does, and what ours does with its scripts.
+const BY_CHROMIUM: u32 = 0
+const BY_OURS: u32 = 1
+const BY_OURS_LIVE: u32 = 2
+
+priv fn site_of(url: str) -> Option<Site> {
+    let rest = if url.starts_with("https://") { url[8..url.len()].clone() } else if url.starts_with("http://") { url[7..url.len()].clone() } else { "" }
+    let host = rest.split("#")[0].clone()
+    let path = ""
+    for end in ["/", "?"] {
+        let cut = host.split(end)[0].clone()
+        if cut.len() < host.len() {
+            path = "${host[cut.len()..host.len()]}$path"
+            host = cut
+        }
+    }
+    // Pages of our own engine carry the usual port.
+    for port in [":443", ":80"] {
+        if host.ends_with(port) {
+            host = host[0..host.len() - port.len()].clone()
+        }
+    }
+    if host.is_empty() || host.contains("@") || host.contains(":") {
+        return .None
+    }
+    host = page.lower(host)
+    if host.starts_with("www.") {
+        host = host[4..host.len()].clone()
+    }
+    .Some(Site { host: host, path: if path.starts_with("/") { path } else { "/$path" } })
+}
+
+priv fn one_of(name: str, names: str) -> bool {
+    for n in names.split(" ") {
+        if n == name { return true }
+    }
+    false
+}
+
+/// Wikipedia and its sisters that come out like it.
+priv fn wiki(host: str) -> bool {
+    host.ends_with(".wikipedia.org") || host.ends_with(".wiktionary.org") || host.ends_with(".wikiquote.org") || host.ends_with(".wikibooks.org")
+}
+
+/// The first part of a path.
+priv fn first_part(path: str) -> str {
+    let rest = path[1..path.len()].clone()
+    let whole = rest.split("?")[0].clone()
+    whole.split("/")[0].clone()
+}
+
+/// Pages that were compared with Chromium's.
+priv fn compared(host: str, path: str) -> bool {
+    if !path.starts_with("/") {
+        return false
+    }
+    let asks = path.contains("?")
+    if wiki(host) {
+        // Articles; what has a colon are lists, talks and tools.
+        return path.starts_with("/wiki/") && path.len() > 6 && !path.contains(":") && !asks && !path.contains("%3A")
+    }
+    if host == "news.ycombinator.com" {
+        let rest = path[1..path.len()].clone()
+        let whole = rest.split("?")[0].clone()
+        return whole.is_empty() || one_of(whole, "news newest front ask show jobs item newcomments")
+    }
+    if host == "arxiv.org" {
+        return path.starts_with("/abs/")
+    }
+    if one_of(host, "danluu.com info.cern.ch lite.cnn.com") {
+        return true
+    }
+    if host == "jquery.com" {
+        return one_of(path, "/ /download/ /browser-support/")
+    }
+    if host == "api.jquery.com" {
+        // The page of each function has a demo in a frame.
+        return path == "/" || (path.starts_with("/category/") && !asks)
+    }
+    if host == "learn.jquery.com" {
+        // The list of chapters and those of each one.
+        let inside = if path.ends_with("/") && path.len() > 1 { path[1..path.len() - 1].clone() } else { path[1..path.len()].clone() }
+        return !asks && !inside.contains("/")
+    }
+    if host == "docs.rs" {
+        return path == "/" || path == "/releases" || path.starts_with("/releases/recent")
+    }
+    if host == "lobste.rs" {
+        let part = first_part(path)
+        return part.is_empty() || one_of(part, "s t page newest recent active comments")
+    }
+    false
+}
+
+/// Whether a page is for signing in to a site that ours shows: from then on it
+/// needs Chromium, which keeps the session.
+priv fn signs_in(host: str, path: str) -> bool {
+    let low = page.lower(path)
+    if host == "news.ycombinator.com" || host == "lobste.rs" {
+        return low.starts_with("/login")
+    }
+    if !wiki(host) {
+        return false
+    }
+    for part in ["userlogin", "createaccount", ":entrar", "%3aentrar", ":crear_una_cuenta", "%3acrear_una_cuenta", "%3acrear+una+cuenta"] {
+        if low.contains(part) { return true }
+    }
+    false
+}
+
+priv fn choices_in(text: str) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    for line in text.replace("\r", "").split("\n") {
+        let parts = line.split("\t")
+        if parts.len() == 2 {
+            out.push(Choice { site: parts[0].clone(), ours: parts[1] == "ligero" })
+        }
+    }
+    out
+}
+
+/// Whether ours shows it, by what the user chose or by what was compared.
+priv fn decide(choices: Vec<Choice>, site: Site) -> bool {
+    for c in choices {
+        if c.site == site.host {
+            return c.ours
+        }
+    }
+    compared(site.host, site.path)
+}
+
+/// Who shows an address. With `change` the user's choice for its site is turned
+/// around first.
+priv fn engine_for(hidden: bool, url: str, change: bool) -> u32 needs { Web } {
+    let .Some(site) = site_of(url) else { return BY_CHROMIUM }
+    let choices = choices_in(read_kept(hidden, CHOICES))
+    let ours = decide(choices, site)
+    let next = if change { !ours } else { ours && !signs_in(site.host, site.path) }
+    if change || (!next && signs_in(site.host, site.path) && !gave_up(choices, site.host)) {
+        let text = ""
+        for c in choices {
+            if c.site != site.host {
+                text.push("${c.site}\t${if c.ours { "ligero" } else { "chromium" }}\n")
+            }
+        }
+        text.push("${site.host}\t${if next { "ligero" } else { "chromium" }}\n")
+        Web.write_file(if hidden { 1 } else { 0 }, std.bytes.of_str(CHOICES), CHOICES.len(), std.bytes.of_str(text), text.len())
+    }
+    if !next {
+        return BY_CHROMIUM
+    }
+    // Lobsters writes "7 hours ago" with a script, and jQuery its notice.
+    if site.host != "lobste.rs" && !site.host.ends_with("jquery.com") && compared(site.host, site.path) { BY_OURS } else { BY_OURS_LIVE }
+}
+
+/// Whether that site is Chromium's already.
+priv fn gave_up(choices: Vec<Choice>, host: str) -> bool {
+    for c in choices {
+        if c.site == host { return !c.ours }
+    }
+    false
+}
+
+/// A small file of the user, or "".
+priv fn read_kept(hidden: bool, name: str) -> str needs { Web } {
+    let bytes: Vec<u8> = []
+    let have: u64 = 8192
+    loop {
+        room(mut bytes, have)
+        let n = Web.read_file(if hidden { 1 } else { 0 }, std.bytes.of_str(name), name.len(), mut bytes.items.slice_mut(0, have), have)
+        if n <= have {
+            return text_of(bytes, n)
+        }
+        have = n
+    }
+    ""
+}
+
+priv fn by_ours(url: str) -> bool {
+    let .Some(s) = site_of(url) else { return false }
+    decide([], s)
+}
+
+test "ours gets only pages that come out well" {
+    for url in ["https://es.wikipedia.org/wiki/Gato#Origen", "https://es.wikipedia.org:443/wiki/Gato", "https://lobste.rs/s/abc/x", "https://news.ycombinator.com/item?id=1", "https://arxiv.org/abs/1706.03762", "https://es.wiktionary.org/wiki/perro", "https://jquery.com/", "https://jquery.com", "https://api.jquery.com/category/events/", "https://learn.jquery.com/using-jquery-core/", "https://WWW.danluu.com/a/?b"] {
+        assert by_ours(url)
+    }
+    for url in ["https://es.wikipedia.org/wiki/Wikipedia:Portada", "https://lobste.rs/login", "https://docs.rs/serde/latest/serde/", "https://es.wikipedia.org/w/index.php?search=x", "https://es.wikipedia.org/wiki/Gato?action=edit", "https://news.ycombinator.com/login?goto=news", "https://arxiv.org/pdf/1706.03762", "https://www.google.com/search?q=wikipedia.org/wiki/x", "https://wikipedia.org.evil.test/wiki/x", "https://es.wiktionary.org/wiki/Especial:Buscar", "https://api.jquery.com/addClass/", "https://jquery.com/?s=x", "https://learn.jquery.com/events/event-basics/", "blood:inicio", "https://a@danluu.com/", "https://danluu.com:81/"] {
+        assert !by_ours(url)
+    }
+}
+
+test "signing in needs Chromium" {
+    assert signs_in("news.ycombinator.com", "/login?goto=news") && signs_in("es.wikipedia.org", "/w/index.php?title=Especial:Entrar&returnto=Gato") && signs_in("en.wikipedia.org", "/w/index.php?title=Special%3AUserLogin")
+    assert !signs_in("es.wikipedia.org", "/wiki/Gato") && !signs_in("arxiv.org", "/login")
+}
+
+test "the user decides who shows a site" {
+    let choices = choices_in("es.wikipedia.org\tchromium\r\nbbc.com\tligero\n")
+    assert choices.len() == 2 && gave_up(choices, "es.wikipedia.org") && !gave_up(choices, "bbc.com")
+    assert !decide(choices, Site { host: "es.wikipedia.org", path: "/wiki/Gato" }) && decide(choices, Site { host: "en.wikipedia.org", path: "/wiki/Cat" }) && decide(choices, Site { host: "bbc.com", path: "/mundo" })
+}

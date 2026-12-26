@@ -1,0 +1,337 @@
+namespace html
+
+/// A subset of the WHATWG tokenizer: tags, attributes, comments, doctype,
+/// raw-text elements and a few character references. It accepts any input
+/// and always makes progress.
+pub const MAX_ATTRS: u64 = 256
+
+pub struct TagAttr {
+    pub name: str
+    pub value: str
+}
+
+pub enum Token {
+    Start { name: str, attrs: Vec<TagAttr>, self_closing: bool }
+    End { name: str }
+    Text { data: str }
+    Comment { data: str }
+    Doctype { data: str }
+    Eof
+}
+
+pub struct Tokenizer {
+    pub pos: u64
+    /// Set after `<script>` and friends: only the matching end tag ends text.
+    pub raw: str
+}
+
+pub fn Tokenizer.new() -> Tokenizer {
+    Tokenizer { pos: 0, raw: "" }
+}
+
+priv fn is_space(c: u8) -> bool {
+    c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == 12
+}
+
+priv fn is_alpha(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+priv fn lower(c: u8) -> u8 {
+    if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+}
+
+/// Byte at `i`, or 0 past the end.
+priv fn peek(src: str, i: u64) -> u8 {
+    if i < src.len() { src.byte(i) } else { 0 }
+}
+
+priv fn finish(move b: std.bytes.Bytes) -> str {
+    // The bytes are slices of a valid `str` cut at ASCII delimiters, plus
+    // encoded scalar values, so decoding cannot fail.
+    try { b.to_str()? } catch { std.Malformed { .. } => {
+        assert false
+        ""
+    } }
+}
+
+priv fn push_scalar(mut out: std.bytes.Bytes, cp: u64) {
+    let c = if cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) { 0xFFFD } else { cp }
+    if c < 0x80 {
+        out.push_byte(c.to_u8())
+    } else if c < 0x800 {
+        out.push_byte((0xC0 + c / 64).to_u8())
+        out.push_byte((0x80 + c % 64).to_u8())
+    } else if c < 0x10000 {
+        out.push_byte((0xE0 + c / 4096).to_u8())
+        out.push_byte((0x80 + (c / 64) % 64).to_u8())
+        out.push_byte((0x80 + c % 64).to_u8())
+    } else {
+        out.push_byte((0xF0 + c / 262144).to_u8())
+        out.push_byte((0x80 + (c / 4096) % 64).to_u8())
+        out.push_byte((0x80 + (c / 64) % 64).to_u8())
+        out.push_byte((0x80 + c % 64).to_u8())
+    }
+}
+
+priv fn digit_value(c: u8, base: u64) -> Option<u64> {
+    let l = lower(c)
+    if l >= '0' && l <= '9' {
+        return .Some((l - '0').to_u64())
+    }
+    if base == 16 && l >= 'a' && l <= 'f' {
+        return .Some((l - 'a').to_u64() + 10)
+    }
+    .None
+}
+
+priv fn named_reference(name: str) -> Option<u64> {
+    if name == "amp" { return .Some(38) }
+    if name == "lt" { return .Some(60) }
+    if name == "gt" { return .Some(62) }
+    if name == "quot" { return .Some(34) }
+    if name == "apos" { return .Some(39) }
+    if name == "nbsp" { return .Some(160) }
+    if name == "copy" { return .Some(169) }
+    .None
+}
+
+/// Decodes the reference at `at` (a `&`), appends it, and returns the next
+/// position. Anything unrecognised stays literal.
+priv fn reference(src: str, at: u64, mut out: std.bytes.Bytes) -> u64 {
+    let i = at + 1
+    if peek(src, i) == '#' {
+        i += 1
+        let base: u64 = 10
+        if lower(peek(src, i)) == 'x' {
+            base = 16
+            i += 1
+        }
+        let start = i
+        let value: u64 = 0
+        while digit_value(peek(src, i), base) is .Some(d) {
+            // Saturate so that a long digit run cannot overflow.
+            if value <= 0x10FFFF {
+                value = value * base + d
+            }
+            i += 1
+        }
+        if i > start && peek(src, i) == ';' {
+            push_scalar(mut out, value)
+            return i + 1
+        }
+    } else {
+        let start = i
+        while i - start < 8 && is_alpha(peek(src, i)) {
+            i += 1
+        }
+        if peek(src, i) == ';' {
+            if named_reference(src[start..i]) is .Some(cp) {
+                push_scalar(mut out, cp)
+                return i + 1
+            }
+        }
+    }
+    out.push_byte('&')
+    at + 1
+}
+
+/// Appends `src[from..to]`, normalising CR and CRLF to LF and decoding
+/// references when asked.
+priv fn decode(src: str, from: u64, to: u64, refs: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    let i = from
+    while i < to {
+        let c = src.byte(i)
+        if c == '&' && refs {
+            i = reference(src, i, mut out)
+        } else if c == '\r' {
+            out.push_byte('\n')
+            i += if peek(src, i + 1) == '\n' { 2 } else { 1 }
+        } else {
+            out.push_byte(c)
+            i += 1
+        }
+    }
+    finish(move out)
+}
+
+priv fn lower_name(src: str, from: u64, to: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in from..to {
+        out.push_byte(lower(src.byte(i)))
+    }
+    finish(move out)
+}
+
+/// True when `</name` followed by a tag delimiter starts at `at`.
+priv fn closes(src: str, at: u64, name: str) -> bool {
+    if peek(src, at) != '<' || peek(src, at + 1) != '/' {
+        return false
+    }
+    for i in 0..name.len() {
+        if lower(peek(src, at + 2 + i)) != name.byte(i) {
+            return false
+        }
+    }
+    let end = peek(src, at + 2 + name.len())
+    is_space(end) || end == '/' || end == '>'
+}
+
+/// True when a `<` at `at` begins markup, so it cannot be ordinary text.
+priv fn opens_markup(src: str, at: u64) -> bool {
+    let n = peek(src, at + 1)
+    is_alpha(n) || n == '!' || n == '?' || (n == '/' && at + 2 < src.len())
+}
+
+priv fn is_raw_element(name: str) -> bool {
+    name == "script" || name == "style" || name == "textarea" || name == "title"
+}
+
+priv fn skip_to(src: str, from: u64, stop: u8) -> u64 {
+    let i = from
+    while i < src.len() && src.byte(i) != stop {
+        i += 1
+    }
+    i
+}
+
+priv fn markup_declaration(src: str, mut t: Tokenizer) -> Token {
+    let start = t.pos + 2
+    if peek(src, start) == '-' && peek(src, start + 1) == '-' {
+        let body = start + 2
+        let i = body
+        while i < src.len() {
+            if src.byte(i) == '-' && peek(src, i + 1) == '-' && peek(src, i + 2) == '>' {
+                t.pos = i + 3
+                return .Comment(decode(src, body, i, false))
+            }
+            i += 1
+        }
+        t.pos = src.len()
+        return .Comment(decode(src, body, src.len(), false))
+    }
+    let end = skip_to(src, start, '>')
+    t.pos = std.num.min(end + 1, src.len())
+    if end - start >= 7 && lower_name(src, start, start + 7) == "doctype" {
+        return .Doctype(decode(src, start + 7, end, false).trim())
+    }
+    .Comment(decode(src, start, end, false))
+}
+
+priv fn tag(src: str, mut t: Tokenizer) -> Token {
+    let closing = peek(src, t.pos + 1) == '/'
+    let i = t.pos + (if closing { 2 } else { 1 })
+    let name_start = i
+    while i < src.len() && !is_space(src.byte(i)) && src.byte(i) != '/' && src.byte(i) != '>' {
+        i += 1
+    }
+    let name = lower_name(src, name_start, i)
+    let attrs: Vec<TagAttr> = []
+    let seen: Set<str> = []
+    let self_closing = false
+    loop {
+        while is_space(peek(src, i)) {
+            i += 1
+        }
+        if i >= src.len() {
+            // A tag cut off by end of input is dropped.
+            t.pos = src.len()
+            return .Eof
+        }
+        let c = src.byte(i)
+        if c == '>' {
+            i += 1
+            break
+        }
+        if c == '/' {
+            if peek(src, i + 1) == '>' {
+                self_closing = true
+            }
+            i += 1
+            continue
+        }
+        let key_start = i
+        i += 1
+        while i < src.len() && !is_space(src.byte(i)) && src.byte(i) != '/' && src.byte(i) != '>' && src.byte(i) != '=' {
+            i += 1
+        }
+        let key = lower_name(src, key_start, i)
+        while is_space(peek(src, i)) {
+            i += 1
+        }
+        let value = ""
+        if peek(src, i) == '=' {
+            i += 1
+            while is_space(peek(src, i)) {
+                i += 1
+            }
+            let q = peek(src, i)
+            if q == '"' || q == '\'' {
+                let end = skip_to(src, i + 1, q)
+                value = decode(src, i + 1, end, true)
+                i = std.num.min(end + 1, src.len())
+            } else {
+                let start = i
+                while i < src.len() && !is_space(src.byte(i)) && src.byte(i) != '>' {
+                    i += 1
+                }
+                value = decode(src, start, i, true)
+            }
+        }
+        // The first occurrence of a repeated attribute wins.
+        if !closing && attrs.len() < MAX_ATTRS && seen.insert(key.clone()) {
+            attrs.push(TagAttr { name: key, value: value })
+        }
+    }
+    t.pos = i
+    if closing {
+        return .End(name)
+    }
+    if is_raw_element(name) {
+        t.raw = name.clone()
+    }
+    .Start { name: name, attrs: attrs, self_closing: self_closing }
+}
+
+pub fn Tokenizer.next(mut t: Tokenizer, src: str) -> Token {
+    if t.pos >= src.len() {
+        return .Eof
+    }
+    if !t.raw.is_empty() {
+        let start = t.pos
+        let i = start
+        while i < src.len() && !closes(src, i, t.raw) {
+            i += 1
+        }
+        let decodes = t.raw == "title" || t.raw == "textarea"
+        t.raw = ""
+        t.pos = i
+        if i > start {
+            return .Text(decode(src, start, i, decodes))
+        }
+        if i >= src.len() {
+            return .Eof
+        }
+    }
+    if src.byte(t.pos) == '<' && opens_markup(src, t.pos) {
+        let n = peek(src, t.pos + 1)
+        if n == '!' {
+            return markup_declaration(src, mut t)
+        }
+        if n == '?' || (n == '/' && !is_alpha(peek(src, t.pos + 2))) {
+            let start = t.pos + 2
+            let end = skip_to(src, start, '>')
+            t.pos = std.num.min(end + 1, src.len())
+            return .Comment(decode(src, start, end, false))
+        }
+        return tag(src, mut t)
+    }
+    let start = t.pos
+    let i = start + 1
+    while i < src.len() && !(src.byte(i) == '<' && opens_markup(src, i)) {
+        i += 1
+    }
+    t.pos = i
+    .Text(decode(src, start, i, true))
+}

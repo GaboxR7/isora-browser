@@ -1,0 +1,79 @@
+namespace browser
+
+/// A GET form with one text box, such as a site's search.
+pub struct Form {
+    pub action: str
+    /// Name of the text box.
+    pub field: str
+    /// Hidden inputs, sent along unchanged.
+    pub extra: Vec<Entry>
+    pub label: str
+}
+
+const MAX_FORMS: u64 = 3
+
+pub fn forms(source: str, page: str) -> Vec<Form> {
+    forms_of(html.parse(source), page)
+}
+
+pub fn forms_of(doc: dom.Document, page: str) -> Vec<Form> {
+    let out: Vec<Form> = []
+    for form in doc.query_all(0, "form") {
+        if out.len() >= MAX_FORMS {
+            break
+        }
+        let method: str = doc.attr(form, "method") ?? "get"
+        if method != "get" && method != "GET" && !method.is_empty() {
+            continue
+        }
+        let action: str = doc.attr(form, "action") ?? ""
+        let target = if action.is_empty() { page.clone() } else { resolve(page, action) }
+        if target.is_empty() {
+            continue
+        }
+        let field = ""
+        let label = ""
+        let boxes: u64 = 0
+        let extra: Vec<Entry> = []
+        for input in doc.query_all(form, "input") {
+            let kind: str = doc.attr(input, "type") ?? "text"
+            let name: str = doc.attr(input, "name") ?? ""
+            if name.is_empty() {
+                continue
+            }
+            if kind == "text" || kind == "search" || kind.is_empty() {
+                boxes += 1
+                field = name
+                label = doc.attr(input, "placeholder") ?? "Buscar en esta página"
+            } else if kind == "hidden" {
+                extra.push(Entry { url: name, title: doc.attr(input, "value") ?? "" })
+            }
+        }
+        if boxes == 1 {
+            out.push(Form { action: target, field: field, extra: extra, label: label })
+        }
+    }
+    out
+}
+
+/// The address a browser would open when the form is sent.
+pub fn form_url(form: Form, value: str) -> str {
+    let base: str = form.action.clone()
+    for i in 0..base.len() {
+        if base.byte(i) == '?' || base.byte(i) == '#' {
+            base = base[0..i].clone()
+            break
+        }
+    }
+    let url = base
+    url.push("?")
+    for e in form.extra {
+        let name = encode_query(e.url)
+        let held = encode_query(e.title)
+        url.push("$name=$held&")
+    }
+    let name = encode_query(form.field)
+    let typed = encode_query(value)
+    url.push("$name=$typed")
+    url
+}

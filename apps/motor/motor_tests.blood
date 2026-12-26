@@ -1,0 +1,64 @@
+namespace motor
+
+priv fn sample(source: str, url: str) -> Loaded {
+    let p = page.prepare(html.parse(source), [], 1000)
+    let videos = find_videos(mut p, url)
+    Loaded { url: url.clone(), title: "", page: p, pictures: [], wanted: [], fetch: 0, waiting: 0, videos: videos, sheets: Sheets { urls: [], texts: [] } }
+}
+
+test "which addresses hold a video" {
+    assert video_site("https://www.youtube.com/watch?v=x") && video_site("https://youtu.be/x")
+    assert !video_site("https://notyoutube.com/") && !video_site("https://example.com/youtube.com")
+    assert video_file("https://a.b/c.MP4?x=1") && video_file("https://a.b/live.m3u8")
+    assert !video_file("https://a.b/mp4") && !video_file("https://a.b/?f=x.mp4")
+}
+
+test "every web page goes to Web" {
+    assert web_page("https://www.google.com/") && web_page("http://a.test/x")
+    assert !web_page(HOME) && !web_page(COVERED) && !web_page("")
+}
+
+test "videos and embedded players are found" {
+    let l = sample("<video width=300 height=200 src=a.mp4></video><video><source src=/b.webm></video><iframe src='https://www.youtube.com/embed/abc?x=1'></iframe><iframe src=https://ads.example/></iframe>", "https://s.com/d/p")
+    assert l.videos.len() == 3
+    assert l.videos[0].url == "https://s.com:443/d/a.mp4" && l.videos[0].sized && !l.videos[0].outside
+    assert l.videos[1].url == "https://s.com:443/b.webm" && !l.videos[1].sized
+    assert l.videos[2].url == "https://www.youtube.com/watch?v=abc" && l.videos[2].outside
+}
+
+test "forms send their fields" {
+    let l = sample("<form action=/s><input name=q value='a b'><input type=hidden name=h value=1><input type=checkbox name=c><input type=submit name=go></form><form method=post><input name=p></form>", "https://s.com/x")
+    let boxes = l.page.doc.query_all(0, "input")
+    assert form_url(l, boxes[0]) == "https://s.com:443/s?q=a+b&h=1"
+    assert form_url(l, boxes[4]) == ""
+}
+
+test "typing and clocks" {
+    assert shorter("año") == "añ" && shorter("añ") == "a" && shorter("") == ""
+    assert clock(65000) == "1:05" && clock(3725000) == "1:02:05"
+    assert destination("hola mundo") == "https://www.google.com/search?q=hola+mundo"
+    assert destination("bbc.com") == "https://bbc.com"
+    assert destination("chrome://history/") == "blood:historial" && destination("isora://ajustes") == "blood:ajustes"
+    assert resolve("blood:historial", "blood:ajustes") == "blood:ajustes" && resolve("https://a.b/", "blood:hacer?que=borrar") == ""
+    assert resolve("https://a.b/", "icono:a.b") == ""
+    assert destination("localhost:3000/a") == "http://localhost:3000/a" && destination("192.168.1.1") == "http://192.168.1.1"
+    assert destination("1.2.3") == "https://1.2.3" && destination("localhosting.com") == "https://localhosting.com"
+    assert next_caret("año", 1, true) == 3 && next_caret("año", 3, false) == 1 && next_caret("a", 1, true) == 1 && next_caret("a", 0, false) == 0
+}
+
+test "a program does not hold more than its top, and loses nothing" {
+    provide { Memory } {
+        let kept: Vec<u64> = []
+        for i in 0..2000000u64 { kept.push(i) }
+        let before = fetched_by(Memory.own())
+        assert hold(Memory.own(), 8 * MB)
+        // Nothing is lost: what does not fit is fetched again when it is needed.
+        let sum: u64 = 0
+        for i in 0..2000000u64 { sum += kept[i] }
+        assert sum == 1999999000000
+        assert fetched_by(Memory.own()) > before + 1000
+        assert hold(Memory.own(), 4096 * MB)
+        // Nobody is told about a program that is not there.
+        assert Memory.program(ONLY_KEEP, 0, 0) == 0
+    }
+}

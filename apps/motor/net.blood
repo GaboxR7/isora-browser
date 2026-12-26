@@ -1,0 +1,211 @@
+namespace motor
+
+/// HTTP and HTTPS GET through WinHTTP, so TLS and certificate checks are
+/// Windows' own (Schannel). Calls block the calling thread.
+pub extern service WinHttp {
+    fn open(@ptr agent: [u16], access: u32, proxy: u64, bypass: u64, flags: u32) -> u64 = "WinHttpOpen";
+    fn timeouts(handle: u64, resolve: i32, connect: i32, send: i32, receive: i32) -> i32 = "WinHttpSetTimeouts";
+    fn option(handle: u64, option: u32, @ptr value: [u32], size: u32) -> i32 = "WinHttpSetOption";
+    fn connect(session: u64, @ptr host: [u16], port: u16, reserved: u32) -> u64 = "WinHttpConnect";
+    fn open_request(connection: u64, @ptr verb: [u16], @ptr path: [u16], version: u64, referrer: u64, accept: u64, flags: u32) -> u64 = "WinHttpOpenRequest";
+    fn send(request: u64, headers: u64, headers_len: u32, body: u64, body_len: u32, total: u32, context: u64) -> i32 = "WinHttpSendRequest";
+    fn receive(request: u64, reserved: u64) -> i32 = "WinHttpReceiveResponse";
+    fn header(request: u64, what: u32, name: u64, mut value: u32, mut size: u32, index: u64) -> i32 = "WinHttpQueryHeaders";
+    fn read(request: u64, @ptr mut buffer: [u8], size: u32, mut got: u32) -> i32 = "WinHttpReadData";
+    fn close(handle: u64) -> i32 = "WinHttpCloseHandle";
+}
+
+/// Largest page accepted.
+pub const MAX_BYTES: u64 = 4_194_304
+
+pub struct Url {
+    pub secure: bool
+    pub host: str
+    pub port: u16
+    pub path: str
+}
+
+pub struct Reply {
+    pub ok: bool
+    /// The server answered that there is no such page, or not for us.
+    pub refused: bool = false
+    pub body: str
+}
+
+priv fn wide(s: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for c in s.chars() {
+        if c < 0x10000 {
+            out.push(c.to_u16())
+        } else {
+            let v = c - 0x10000
+            out.push((0xD800 + v / 1024).to_u16())
+            out.push((0xDC00 + v % 1024).to_u16())
+        }
+    }
+    out.push(0)
+    out
+}
+
+/// Splits an `http` or `https` URL. A missing scheme means `https`.
+pub fn parse_url(text: str) -> Option<Url> {
+    let rest: str = text.trim().clone()
+    let secure = true
+    if rest.starts_with("https://") {
+        rest = rest[8..rest.len()].clone()
+    } else if rest.starts_with("http://") {
+        rest = rest[7..rest.len()].clone()
+        secure = false
+    } else if rest.contains("://") {
+        return .None
+    }
+    let end: u64 = 0
+    while end < rest.len() && rest.byte(end) != '/' && rest.byte(end) != '?' && rest.byte(end) != '#' {
+        end += 1
+    }
+    let authority: str = rest[0..end].clone()
+    let path: str = rest[end..rest.len()].clone()
+    let port: u16 = if secure { 443 } else { 80 }
+    let host = authority.clone()
+    let colon: u64 = 0
+    while colon < authority.len() && authority.byte(colon) != ':' {
+        colon += 1
+    }
+    if colon < authority.len() {
+        host = authority[0..colon].clone()
+        let number: u64 = 0
+        for i in (colon + 1)..authority.len() {
+            let d = authority.byte(i)
+            if d < '0' || d > '9' || number > 65535 {
+                return .None
+            }
+            number = number * 10 + (d - '0').to_u64()
+        }
+        if number == 0 || number > 65535 {
+            return .None
+        }
+        port = number.to_u16()
+    }
+    if host.is_empty() || host.contains(" ") || host.contains("@") {
+        return .None
+    }
+    if !path.starts_with("/") {
+        path = "/$path"
+    }
+    .Some(Url { secure: secure, host: host, port: port, path: path })
+}
+
+priv fn failed(move why: str) -> Reply {
+    Reply { ok: false, body: why }
+}
+
+/// Fallback for pages that are not UTF-8: every byte is one Latin-1 character.
+pub fn from_latin1(bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    for i in 0..bytes.len() {
+        let c = bytes[i]
+        if c < 128 {
+            out.push_byte(c)
+        } else {
+            out.push_byte(192 + c / 64)
+            out.push_byte(128 + c % 64)
+        }
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+/// Returns why it failed, or "".
+priv fn read_all(request: u64, mut data: std.bytes.Bytes) -> str needs { WinHttp } {
+    let chunk: Vec<u8> = []
+    for _ in 0..16384u64 {
+        chunk.push(0)
+    }
+    loop {
+        let got: u32 = 0
+        if WinHttp.read(request, mut chunk.items.slice_mut(0, 16384), 16384, mut got) == 0 {
+            return "Se cortó la descarga."
+        }
+        if got == 0 {
+            break
+        }
+        if data.len() + got.to_u64() > MAX_BYTES {
+            return "La página es demasiado grande."
+        }
+        for i in 0..got.to_u64() {
+            data.push_byte(chunk[i])
+        }
+    }
+    ""
+}
+
+/// A request that was sent and whose answer has not been read.
+@derive(Copy)
+pub struct Transfer {
+    connection: u64
+    request: u64
+}
+
+/// One session is shared by every download, so connections are reused.
+pub fn open_session() -> u64 needs { WinHttp } {
+    let session = WinHttp.open(wide("BloodEngine/0.1"), 4, 0, 0, 0)
+    if session != 0 {
+        let _ = WinHttp.timeouts(session, 8000, 8000, 8000, 15000)
+        // Compressed answers, and HTTP/2 where the server has it.
+        let _ = WinHttp.option(session, 118, [3], 4)
+        let _ = WinHttp.option(session, 133, [1], 4)
+    }
+    session
+}
+
+/// Sends the request for `url`.
+pub fn start(session: u64, url: str) -> Transfer needs { WinHttp } {
+    let none = Transfer { connection: 0, request: 0 }
+    let .Some(u) = parse_url(url) else { return none }
+    let connection = WinHttp.connect(session, wide(u.host), u.port, 0)
+    if connection == 0 {
+        return none
+    }
+    let flags: u32 = if u.secure { 0x00800000 } else { 0 }
+    let request = WinHttp.open_request(connection, wide("GET"), wide(u.path.split("#")[0]), 0, 0, 0, flags)
+    if request == 0 || WinHttp.send(request, 0, 0, 0, 0, 0, 0) == 0 {
+        finish(Transfer { connection: connection, request: request })
+        return none
+    }
+    Transfer { connection: connection, request: request }
+}
+
+priv fn finish(t: Transfer) needs { WinHttp } {
+    if t.request != 0 {
+        let _ = WinHttp.close(t.request)
+    }
+    if t.connection != 0 {
+        let _ = WinHttp.close(t.connection)
+    }
+}
+
+/// Fills `data` with the answer, following redirects; returns why it failed, or "".
+pub fn receive(t: Transfer, mut data: std.bytes.Bytes, mut status: u32) -> str needs { WinHttp } {
+    if t.request == 0 {
+        return "No se pudo conectar. Revisa la dirección o tu conexión."
+    }
+    let why = if WinHttp.receive(t.request, 0) == 0 { "El servidor no respondió o el certificado no es válido." } else { read_all(t.request, mut data) }
+    let size: u32 = 4
+    let _ = WinHttp.header(t.request, 0x20000013, 0, mut status, mut size, 0)
+    finish(t)
+    why
+}
+
+/// The answer as text.
+pub fn receive_text(t: Transfer) -> Reply needs { WinHttp } {
+    let data = std.bytes.Bytes.new()
+    let status: u32 = 0
+    let why = receive(t, mut data, mut status)
+    if !why.is_empty() {
+        return failed(why)
+    }
+    try {
+        Reply { ok: true, refused: status >= 400, body: data.to_str()? }
+    } catch {
+        std.Malformed { .. } => Reply { ok: true, refused: status >= 400, body: from_latin1(data.view_of()) },
+    }
+}

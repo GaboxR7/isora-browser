@@ -1,0 +1,74 @@
+namespace dom
+
+test "append, order and outline" {
+    let d = dom.Document.new()
+    let ul = d.create_element("ul")
+    d.append_child(0, ul)?
+    let a = d.create_element("li")
+    let b = d.create_element("li")
+    d.append_child(ul, b)?
+    d.insert_before(ul, a, b)?
+    d.append_child(a, d.create_text("one"))?
+    d.append_child(b, d.create_text("two"))?
+    assert d.outline(0) == "#doc(ul(li('one'),li('two')))"
+    assert d.text_content(ul) == "onetwo"
+}
+
+test "moving and detaching keeps links consistent" {
+    let d = dom.Document.new()
+    let p = d.create_element("p")
+    let q = d.create_element("q")
+    d.append_child(0, p)?
+    d.append_child(0, q)?
+    d.append_child(q, p)?
+    assert d.outline(0) == "#doc(q(p))"
+    d.detach(q)
+    d.detach(q)
+    assert d.outline(0) == "#doc"
+    assert !d.contains(0, p)
+    assert d.contains(q, p)
+}
+
+test "cycles are refused" {
+    let d = dom.Document.new()
+    let a = d.create_element("a")
+    let b = d.create_element("b")
+    d.append_child(0, a)?
+    d.append_child(a, b)?
+    let refused = try {
+        d.append_child(b, a)?
+        false
+    } catch {
+        dom.HierarchyError { .. } => true,
+    }
+    assert refused
+    assert d.outline(0) == "#doc(a(b))"
+}
+
+test "a fragment moves its children" {
+    let d = dom.Document.new()
+    let f = d.create_fragment()
+    d.append_child(f, d.create_element("x"))?
+    d.append_child(f, d.create_element("y"))?
+    let root = d.create_element("div")
+    d.append_child(0, root)?
+    d.append_child(root, f)?
+    assert d.outline(0) == "#doc(div(x,y))"
+    assert d.outline(f) == "#frag"
+}
+
+test "attributes and simple selectors" {
+    let d = dom.Document.new()
+    let div = d.create_element("div")
+    d.append_child(0, div)?
+    let span = d.create_element("span")
+    d.append_child(div, span)?
+    d.set_attr(span, "class", "big red")
+    d.set_attr(span, "id", "first")
+    d.set_attr(span, "id", "second")
+    assert d.query(0, "span") is .Some(_)
+    assert d.query(0, ".red") is .Some(_)
+    assert d.query(0, "#first") is .None
+    assert d.query_all(0, "#second").len() == 1
+    assert d.query(0, ".re") is .None
+}

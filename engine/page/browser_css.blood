@@ -1,0 +1,117 @@
+namespace page
+
+/// How elements look before the page says anything, from the Rendering section
+/// of the HTML standard, with what `style.blood` and the selectors understand.
+/// One group in each line, in the order of the standard.
+///
+/// Where the engine differs from it, or leaves something out:
+/// - Attribute values are compared as written, so `type=HIDDEN` and the like go
+///   apart; only those that change a page a lot are here.
+/// - There are no ruby boxes: `rt` goes between parentheses, as the standard
+///   asks of browsers without them.
+/// - The parser leaves the rows of a table inside a `form` that opens between
+///   them. Such a form is no box, instead of not being shown.
+/// - Pages with a `center` around their tables are nearly all of the old kind
+///   (quirks), where a table does not take the alignment from outside.
+/// - `th` is always centred, also when its row has an alignment.
+const BROWSER_CSS: str = r#"
+area,base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title{display:none}
+audio,canvas,object,embed,math,noscript,option,optgroup,col,colgroup{display:none}
+[hidden],[popover]:not(dialog[open]){display:none}
+html,body,address,blockquote,center,dialog,div,figure,figcaption,footer,form,header,hr,legend,listing,main,p,plaintext,pre,search,xmp{display:block}
+article,aside,h1,h2,h3,h4,h5,h6,hgroup,nav,section,dir,dd,dl,dt,menu,ol,ul,fieldset,details,summary{display:block}
+body{margin:8px}
+p,dir,dl,menu,ol,ul,listing,plaintext,pre,xmp{margin:1em 0}
+blockquote,figure{margin:1em 40px}
+address,cite,dfn,em,i,var{font-style:italic}
+center{text-align:center}
+listing,plaintext,pre,xmp{white-space:pre}
+pre[wrap]{white-space:pre-wrap}
+dialog{position:absolute;left:0;right:0;width:fit-content;margin:auto;border:solid;padding:1em;background:#fff;color:#000}
+dialog:not([open]){display:none}
+slot{display:contents}
+b,strong{font-weight:bolder}
+code,kbd,samp,tt,listing,plaintext,pre,xmp{font-family:monospace;font-size:.8125em}
+:is(code,kbd,samp,tt,listing,pre,xmp) code,:is(code,kbd,samp,tt,listing,pre,xmp) kbd,:is(code,kbd,samp,tt,listing,pre,xmp) samp,:is(code,kbd,samp,tt,listing,pre,xmp) tt{font-size:1em}
+big{font-size:1.2em}
+small,sub,sup{font-size:.8333em}
+sub,sup{line-height:normal}
+sub{vertical-align:sub}
+sup{vertical-align:super}
+rt::before{content:"("}
+rt::after{content:")"}
+a:link{color:#0000ee;text-decoration:underline}
+mark{background:yellow;color:black}
+abbr[title],acronym[title]{text-decoration:dotted underline}
+ins,u{text-decoration:underline}
+q::before{content:open-quote}
+q::after{content:close-quote}
+nobr,td[nowrap],th[nowrap]{white-space:nowrap}
+font[size="1"],font[size="-2"]{font-size:x-small}
+font[size="2"],font[size="-1"]{font-size:small}
+font[size="3"]{font-size:medium}
+font[size="4"],font[size="+1"]{font-size:large}
+font[size="5"],font[size="+2"]{font-size:x-large}
+font[size="6"],font[size="+3"]{font-size:xx-large}
+font[size="7"],font[size="+4"]{font-size:48px}
+h1,h2,h3,h4,h5,h6{font-weight:bold}
+h1{margin:.67em 0;font-size:2em}
+h2{margin:.83em 0;font-size:1.5em}
+h3{margin:1em 0;font-size:1.17em}
+h4{margin:1.33em 0}
+h5{margin:1.67em 0;font-size:.83em}
+h6{margin:2.33em 0;font-size:.67em}
+li{display:list-item}
+dd{margin-left:40px}
+dir,menu,ol,ul{padding-left:40px}
+:is(dir,dl,menu,ol,ul) dir,:is(dir,dl,menu,ol,ul) dl,:is(dir,dl,menu,ol,ul) menu,:is(dir,dl,menu,ol,ul) ol,:is(dir,dl,menu,ol,ul) ul{margin:0}
+ol,ol[type="1"],li[type="1"]{list-style-type:decimal}
+dir,menu,ul{list-style-type:disc}
+:is(dir,menu,ol,ul) dir,:is(dir,menu,ol,ul) menu,:is(dir,menu,ol,ul) ul{list-style-type:circle}
+:is(dir,menu,ol,ul) :is(dir,menu,ol,ul) dir,:is(dir,menu,ol,ul) :is(dir,menu,ol,ul) menu,:is(dir,menu,ol,ul) :is(dir,menu,ol,ul) ul{list-style-type:square}
+ul[type=none],li[type=none]{list-style-type:none}
+ul[type=disc],li[type=disc]{list-style-type:disc}
+ul[type=circle],li[type=circle]{list-style-type:circle}
+ul[type=square],li[type=square]{list-style-type:square}
+table{display:table;box-sizing:border-box;text-indent:0}
+center table{text-align:left}
+caption{display:block;text-align:center}
+thead{display:table-header-group}
+tbody{display:table-row-group}
+tfoot{display:table-footer-group}
+tr{display:table-row}
+td,th{display:table-cell;padding:1px;vertical-align:middle}
+th{font-weight:bold;text-align:center}
+table>form,thead>form,tbody>form,tfoot>form,tr>form{display:contents}
+table[align=left],img[align=left],iframe[align=left]{float:left}
+table[align=right],img[align=right],iframe[align=right]{float:right}
+table[align=center]{margin-left:auto;margin-right:auto}
+img[align=middle],img[align=absmiddle]{vertical-align:middle}
+td[valign=top],th[valign=top],tr[valign=top]>td,tr[valign=top]>th,:is(thead,tbody,tfoot)[valign=top]>tr>td,:is(thead,tbody,tfoot)[valign=top]>tr>th{vertical-align:top}
+td[valign=middle],th[valign=middle]{vertical-align:middle}
+td[valign=baseline],th[valign=baseline],tr[valign=baseline]>td,tr[valign=baseline]>th{vertical-align:baseline}
+table[cellpadding="0"]>tr>td,table[cellpadding="0"]>tr>th,table[cellpadding="0"]>*>tr>td,table[cellpadding="0"]>*>tr>th{padding:0}
+table[border]:not([border="0"]){border:1px outset gray}
+table[border]:not([border="0"])>tr>td,table[border]:not([border="0"])>tr>th,table[border]:not([border="0"])>*>tr>td,table[border]:not([border="0"])>*>tr>th{border:1px inset gray}
+input,select,button,textarea{display:inline-block;margin:0;font:13.333px Arial,sans-serif;color:#000;line-height:normal;text-align:left;text-indent:0;text-transform:none;text-decoration:none}
+input{width:147px;border:2px solid #767676;padding:1px 2px;background:#fff}
+input[type=search]{box-sizing:border-box;width:153px}
+textarea{width:161px;height:30px;border:1px solid #767676;padding:2px;background:#fff;font-family:monospace;white-space:pre-wrap}
+select{box-sizing:border-box;border:1px solid #767676;padding:1px 4px;background:#fff}
+input[type=image],input[type=file],input[type=range]{width:auto;border:0;padding:0;background:transparent}
+input[type=checkbox],input[type=radio]{box-sizing:border-box;width:13px;height:13px;margin:3px 3px 3px 4px;border:1px solid #767676;padding:0}
+input[type=radio]{margin:3px 3px 0 5px;border-radius:50%}
+button,input[type=submit],input[type=SUBMIT],input[type=Submit],input[type=button],input[type=reset]{box-sizing:border-box;width:auto;border:1px solid #767676;border-radius:3px;padding:2px 7px;background:#efefef;text-align:center}
+input[type=color]{box-sizing:border-box;width:50px;height:27px;border:1px solid #767676;padding:1px 2px;background:#efefef}
+input[type=hidden],input[type=HIDDEN],input[type=Hidden]{display:none!important}
+hr{box-sizing:border-box;margin:.5em auto;border:1px solid #808080;color:gray;overflow:hidden}
+hr[align=left]{margin-left:0}
+hr[align=right]{margin-right:0}
+fieldset{margin:0 2px;border:2px solid #c0c0c0;padding:.35em .75em .625em}
+legend{padding:0 2px}
+img,video,iframe,svg,marquee{display:inline-block}
+marquee{text-align:left;overflow:hidden}
+details>summary:first-of-type{display:list-item;list-style-type:disclosure-closed}
+details[open]>summary:first-of-type{list-style-type:disclosure-open}
+details:not([open])>:not(summary:first-of-type){display:none}
+"#

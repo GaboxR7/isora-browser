@@ -1,0 +1,86 @@
+namespace browser
+
+/// Cheap extras: the part of CSS that removes content, in-page search and a
+/// small cache for going back and forward.
+const MAX_HIDE_RULES: u64 = 200
+pub const MAX_CACHED: u64 = 5
+
+priv fn hides(list: Vec<css.Declaration>) -> bool {
+    for d in list {
+        let value: str = d.value.trim().clone()
+        if (d.name == "display" && value == "none") || (d.name == "visibility" && value == "hidden") {
+            return true
+        }
+    }
+    false
+}
+
+/// Removes what the page's own `<style>` rules and attributes hide. External
+/// style sheets are not downloaded.
+pub fn prune_hidden(mut doc: dom.Document) {
+    let selectors: Vec<css.Selector> = []
+    for style in doc.query_all(0, "style") {
+        let sheet = css.parse(doc.text_content(style))
+        for rule in sheet.rules {
+            if hides(rule.declarations) {
+                for sel in rule.selectors {
+                    if selectors.len() < MAX_HIDE_RULES {
+                        selectors.push(sel.clone())
+                    }
+                }
+            }
+        }
+    }
+    let gone: Vec<u64> = []
+    let at = doc.next_in_tree(0, 0)
+    while at != dom.NONE {
+        if doc.nodes[at].kind is .Element {
+            let inline: str = doc.attr(at, "style") ?? ""
+            let hidden_here = doc.attr(at, "hidden") is .Some || (!inline.is_empty() && hides(css.parse_declarations(inline)))
+            let name = doc.name_of(at)
+            if hidden_here || (name != "html" && name != "body" && css.match_list(doc, at, selectors) is .Some) {
+                gone.push(at)
+            }
+        }
+        at = doc.next_in_tree(0, at)
+    }
+    for node in gone {
+        doc.detach(node)
+    }
+}
+
+priv fn lower(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+/// Whether a line stays visible while searching the page.
+pub fn found(text: str, wanted: str) -> bool {
+    wanted.is_empty() || lower(text).contains(lower(wanted))
+}
+
+pub struct Cached {
+    pub url: str
+    pub title: str
+    pub lines: Vec<Line>
+    pub forms: Vec<Form>
+}
+
+/// Keeps the newest `MAX_CACHED` pages, one per address.
+pub fn remember(mut cache: Vec<Cached>, move page: Cached) {
+    let kept: Vec<Cached> = []
+    for c in cache {
+        if c.url != page.url {
+            kept.push(c.clone())
+        }
+    }
+    kept.push(move page)
+    if kept.len() > MAX_CACHED {
+        kept = kept.slice(kept.len() - MAX_CACHED, kept.len())
+    }
+    cache = kept
+}

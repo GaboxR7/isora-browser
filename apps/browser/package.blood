@@ -1,0 +1,16 @@
+Package {
+    name: "browser"
+    version: "0.1.0"
+    entry: "browser.main"
+    deps: [
+        Dep { name: "dom", source: .Path { path: "../../engine/dom" } }
+        Dep { name: "css", source: .Path { path: "../../engine/css" } }
+        Dep { name: "html",source: .Path { path: "../../engine/html" } }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["WinHttp*", "bb_*", "ShellExecuteW"]
+        windows: Link { libs: ["winhttp", "bloodbridge", "ntdll", "userenv", "ws2_32", "dbghelp", "shell32"] }
+    }
+}

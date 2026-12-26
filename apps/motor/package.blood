@@ -1,0 +1,15 @@
+Package {
+    name: "motor"
+    version: "0.1.0"
+    entry: "motor.main"
+    deps: [
+        Dep { name: "dom", source: .Path { path: "../../engine/dom" } }
+        Dep { name: "css", source: .Path { path: "../../engine/css" } }
+        Dep { name: "html", source: .Path { path: "../../engine/html" } }
+        Dep { name: "page", source: .Path { path: "../../engine/page" } }
+    ]
+    ffi: Ffi {
+        symbols: ["WinHttp*", "bb_*", "CreateCompatibleDC", "DeleteDC", "SelectObject", "DeleteObject", "CreateFontW", "GetCharWidth32W", "GetTextExtentPoint32W", "GetGlyphIndicesW", "ExtTextOutW", "SetTextColor", "SetBkColor", "SetBkMode", "SetTextAlign", "CreateDIBSection", "SetDIBits", "GetDIBits", "GdiAlphaBlend", "LPtoDP", "GetClipBox", "FillRect", "CreateRoundRectRgn", "ExtSelectClipRgn", "ExcludeClipRect", "SetGraphicsMode", "SetWorldTransform", "ModifyWorldTransform", "StretchBlt", "SetStretchBltMode", "SaveDC", "RestoreDC", "IntersectClipRect", "GetStockObject", "SetDCBrushColor", "RoundRect", "GdiFlush", "SetDIBitsToDevice", "BitBlt", "RegisterClassExW", "CreateWindowExW", "ShowWindow", "IsWindow", "GetClientRect", "GetDC", "ReleaseDC", "ValidateRect", "PeekMessageW", "TranslateMessage", "DispatchMessageW", "MsgWaitForMultipleObjects", "SetWindowTextW", "LoadCursorW", "LoadIconW", "SetCursor", "GetKeyState", "OpenClipboard", "CloseClipboard", "GetClipboardData", "GlobalLock", "GlobalUnlock", "lstrcpynW", "lstrlenW", "CoTaskMemFree", "SetFocus", "SetProcessDpiAwarenessContext", "DwmSetWindowAttribute", "GetModuleHandleW", "GetProcAddress", "GetTickCount64", "GetTickCount", "GetLastInputInfo", "GetForegroundWindow", "GetWindow", "GetWindowThreadProcessId", "GetCurrentProcessId", "IsWindowVisible", "IsIconic", "GetWindowLongPtrW", "DwmGetWindowAttribute", "GetWindowRgnBox", "ClientToScreen", "GetSystemMetrics", "OpenProcess", "GetCurrentProcess", "SetProcessWorkingSetSizeEx", "K32GetProcessMemoryInfo", "CloseHandle", "LocalAlloc", "RtlMoveMemory", "GetDpiForWindow", "SetWindowPos", "SetMapMode", "SetWindowExtEx", "SetViewportExtEx", "GetTextExtentExPointW", "isora_*", "OutputDebugStringW", "CreateCoreWebView2EnvironmentWithOptions", "CoInitializeEx", "LocalFree", "CoTaskMemAlloc", "PostMessageW", "DestroyWindow", "DefWindowProcW", "SetWindowLongPtrW", "GetPropW", "SetPropW", "RemovePropW", "GetMessageW", "GetEnvironmentVariableW", "GetUserDefaultUILanguage", "LCIDToLocaleName", "GetAvailableCoreWebView2BrowserVersionString", "FindWindowExW", "ShowWindowAsync", "SetTimer", "KillTimer"]
+        windows: Link { libs: ["winhttp", "gdi32", "user32", "dwmapi", "shell32", "ole32", "oleaut32", "mfplat", "mfuuid", "bloodbridge", "advapi32", "synchronization", "ntdll", "userenv", "ws2_32", "dbghelp"] }
+    }
+}

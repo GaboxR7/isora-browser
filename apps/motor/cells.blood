@@ -1,0 +1,102 @@
+namespace motor
+
+// Memory that Blood and Windows both reach. What WebView2 calls back has no
+// variables of its own: what a page knows is in cells of 8 bytes that are found
+// from the listener that is called, as COM objects do in any language.
+
+priv fn new_cells(count: u64) -> u64 needs { Web } {
+    // Zeroes.
+    Web.allot(0x40, count * 8)
+}
+
+priv fn cell_of(base: u64, at: u32) -> u64 needs { Web } {
+    if base == 0 {
+        return 0
+    }
+    let out: Vec<u64> = [0]
+    Web.look(mut out.items.slice_mut(0, 1), base + at.to_u64() * 8, 8)
+    out[0]
+}
+
+priv fn set_cell(base: u64, at: u32, value: u64) needs { Web } {
+    let v: Vec<u64> = [value]
+    Web.write(base + at.to_u64() * 8, v, 8)
+}
+
+/// Reads a cell and leaves it empty.
+priv fn take_cell(base: u64, at: u32) -> u64 needs { Web } {
+    let value = cell_of(base, at)
+    if value != 0 {
+        set_cell(base, at, 0)
+    }
+    value
+}
+
+/// Keeps a text outside of Blood. `Web.give_back` has to follow.
+priv fn keep_text(text: str) -> u64 needs { Web } {
+    let units = wide(text)
+    let at = Web.allot(0x40, units.len() * 2)
+    if at != 0 {
+        Web.write_text(at, units, units.len() * 2)
+    }
+    at
+}
+
+/// Takes back a text that `keep_text` kept in a cell.
+priv fn take_text(base: u64, at: u32) -> str needs { Web } {
+    let from = take_cell(base, at)
+    if from == 0 {
+        return ""
+    }
+    let text = narrow(units_at(from))
+    let _ = Web.give_back(from)
+    text
+}
+
+/// Adds a node to the list that starts in a cell. The first cell of each one
+/// leads to the next; `values` come after.
+priv fn put_last(base: u64, at: u32, values: Vec<u64>) -> bool needs { Web } {
+    let node = new_cells(values.len() + 1)
+    if node == 0 {
+        return false
+    }
+    for i in 0..values.len() {
+        set_cell(node, (i + 1).to_u32(), values[i])
+    }
+    let before = base
+    let place = at
+    loop {
+        let next = cell_of(before, place)
+        if next == 0 {
+            break
+        }
+        before = next
+        place = 0
+    }
+    set_cell(before, place, node)
+    true
+}
+
+/// Takes the first node of a list, or 0. `Web.give_back` has to follow.
+priv fn take_first(base: u64, at: u32) -> u64 needs { Web } {
+    let node = cell_of(base, at)
+    if node != 0 {
+        set_cell(base, at, cell_of(node, 0))
+    }
+    node
+}
+
+test "lists come out as they went in, and texts too" {
+    provide { Web } {
+        let base = new_cells(2)
+        assert take_first(base, 1) == 0
+        assert put_last(base, 1, [5, 6]) && put_last(base, 1, [7, 8])
+        let one = take_first(base, 1)
+        assert cell_of(one, 1) == 5 && cell_of(one, 2) == 6
+        let two = take_first(base, 1)
+        assert cell_of(two, 1) == 7 && take_first(base, 1) == 0
+        set_cell(base, 0, keep_text("año 日本 😀"))
+        assert take_text(base, 0) == "año 日本 😀" && cell_of(base, 0) == 0 && take_text(base, 0) == ""
+        for p in [one, two, base] { let _ = Web.give_back(p) }
+    }
+}

@@ -1,0 +1,311 @@
+namespace css
+
+/// Tokens of CSS Syntax Level 3, with these simplifications: `url(...)` is an
+/// ordinary function, numbers keep their source text, and input is not
+/// preprocessed. Comments produce no token.
+@derive(Copy, Eq)
+pub enum Kind {
+    Whitespace
+    Ident
+    Function
+    AtKeyword
+    Hash
+    String
+    BadString
+    Number
+    Percentage
+    Dimension
+    Delim
+    Colon
+    Semicolon
+    Comma
+    OpenSquare
+    CloseSquare
+    OpenParen
+    CloseParen
+    OpenBrace
+    CloseBrace
+    Cdo
+    Cdc
+}
+
+pub struct Token {
+    pub kind: Kind
+    /// Unescaped name or string, the delimiter, or the number as written.
+    pub value: str
+    /// Unit of a dimension.
+    pub unit: str
+    /// Byte range in the source.
+    pub start: u64
+    pub end: u64
+}
+
+priv struct Scanned {
+    text: str
+    end: u64
+}
+
+priv fn at(src: str, i: u64) -> u8 {
+    if i < src.len() { src.byte(i) } else { 0 }
+}
+
+priv fn space(c: u8) -> bool {
+    c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == 12
+}
+
+priv fn newline(c: u8) -> bool {
+    c == '\n' || c == '\r' || c == 12
+}
+
+priv fn digit(c: u8) -> bool {
+    c >= '0' && c <= '9'
+}
+
+priv fn name_start(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 128
+}
+
+priv fn name_char(c: u8) -> bool {
+    name_start(c) || digit(c) || c == '-'
+}
+
+priv fn escape_at(src: str, i: u64) -> bool {
+    at(src, i) == '\\' && i + 1 < src.len() && !newline(at(src, i + 1))
+}
+
+priv fn ident_at(src: str, i: u64) -> bool {
+    let c = at(src, i)
+    if c == '-' {
+        let d = at(src, i + 1)
+        return name_start(d) || d == '-' || escape_at(src, i + 1)
+    }
+    name_start(c) || escape_at(src, i)
+}
+
+priv fn number_at(src: str, i: u64) -> bool {
+    let c = at(src, i)
+    let j = if c == '+' || c == '-' { i + 1 } else { i }
+    digit(at(src, j)) || (at(src, j) == '.' && digit(at(src, j + 1)))
+}
+
+priv fn push_code_point(mut out: std.bytes.Bytes, cp: u64) {
+    let c = if cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) { 0xFFFD } else { cp }
+    if c < 0x80 {
+        out.push_byte(c.to_u8())
+    } else if c < 0x800 {
+        out.push_byte((0xC0 + c / 64).to_u8())
+        out.push_byte((0x80 + c % 64).to_u8())
+    } else if c < 0x10000 {
+        out.push_byte((0xE0 + c / 4096).to_u8())
+        out.push_byte((0x80 + (c / 64) % 64).to_u8())
+        out.push_byte((0x80 + c % 64).to_u8())
+    } else {
+        out.push_byte((0xF0 + c / 262144).to_u8())
+        out.push_byte((0x80 + (c / 4096) % 64).to_u8())
+        out.push_byte((0x80 + (c / 64) % 64).to_u8())
+        out.push_byte((0x80 + c % 64).to_u8())
+    }
+}
+
+priv fn hex(c: u8) -> Option<u64> {
+    if digit(c) {
+        return .Some((c - '0').to_u64())
+    }
+    if c >= 'a' && c <= 'f' {
+        return .Some((c - 'a').to_u64() + 10)
+    }
+    if c >= 'A' && c <= 'F' {
+        return .Some((c - 'A').to_u64() + 10)
+    }
+    .None
+}
+
+/// Decodes the escape whose backslash is at `from`; returns the next position.
+priv fn unescape(src: str, from: u64, mut out: std.bytes.Bytes) -> u64 {
+    let i = from + 1
+    let value: u64 = 0
+    let digits: u64 = 0
+    while digits < 6 && hex(at(src, i)) is .Some(d) {
+        value = value * 16 + d
+        digits += 1
+        i += 1
+    }
+    if digits > 0 {
+        push_code_point(mut out, value)
+        return if space(at(src, i)) { i + 1 } else { i }
+    }
+    // A literal character, possibly several UTF-8 bytes long.
+    out.push_byte(at(src, i))
+    i += 1
+    while i < src.len() && !src.is_char_boundary(i) {
+        out.push_byte(src.byte(i))
+        i += 1
+    }
+    i
+}
+
+priv fn text_of(move b: std.bytes.Bytes) -> str {
+    try { b.to_str()? } catch { std.Malformed { .. } => {
+        assert false
+        ""
+    } }
+}
+
+priv fn scan_name(src: str, from: u64) -> Scanned {
+    let out = std.bytes.Bytes.new()
+    let i = from
+    loop {
+        if i < src.len() && name_char(src.byte(i)) {
+            out.push_byte(src.byte(i))
+            i += 1
+        } else if escape_at(src, i) {
+            i = unescape(src, i, mut out)
+        } else {
+            break
+        }
+    }
+    Scanned { text: text_of(move out), end: i }
+}
+
+priv fn scan_number(src: str, from: u64) -> u64 {
+    let i = from
+    if at(src, i) == '+' || at(src, i) == '-' {
+        i += 1
+    }
+    while digit(at(src, i)) {
+        i += 1
+    }
+    if at(src, i) == '.' && digit(at(src, i + 1)) {
+        i += 1
+        while digit(at(src, i)) {
+            i += 1
+        }
+    }
+    if at(src, i) == 'e' || at(src, i) == 'E' {
+        let j = if at(src, i + 1) == '+' || at(src, i + 1) == '-' { i + 2 } else { i + 1 }
+        if digit(at(src, j)) {
+            i = j
+            while digit(at(src, i)) {
+                i += 1
+            }
+        }
+    }
+    i
+}
+
+priv fn token(kind: Kind, move value: str, start: u64, end: u64) -> Token {
+    Token { kind: kind, value: value, unit: "", start: start, end: end }
+}
+
+priv fn punctuation(c: u8) -> Option<Kind> {
+    if c == ':' { return .Some(.Colon) }
+    if c == ';' { return .Some(.Semicolon) }
+    if c == ',' { return .Some(.Comma) }
+    if c == '[' { return .Some(.OpenSquare) }
+    if c == ']' { return .Some(.CloseSquare) }
+    if c == '(' { return .Some(.OpenParen) }
+    if c == ')' { return .Some(.CloseParen) }
+    if c == '{' { return .Some(.OpenBrace) }
+    if c == '}' { return .Some(.CloseBrace) }
+    .None
+}
+
+priv fn scan_string(src: str, start: u64) -> Token {
+    let quote = src.byte(start)
+    let out = std.bytes.Bytes.new()
+    let i = start + 1
+    while i < src.len() {
+        let c = src.byte(i)
+        if c == quote {
+            return token(.String, text_of(move out), start, i + 1)
+        }
+        if newline(c) {
+            return token(.BadString, "", start, i)
+        }
+        if c == '\\' {
+            if escape_at(src, i) {
+                i = unescape(src, i, mut out)
+            } else {
+                // A backslash before a newline continues the string.
+                i += if at(src, i + 1) == '\r' && at(src, i + 2) == '\n' { 3 } else { 2 }
+            }
+        } else {
+            out.push_byte(c)
+            i += 1
+        }
+    }
+    token(.String, text_of(move out), start, src.len())
+}
+
+/// Splits `src` into tokens. Accepts any input and always makes progress.
+pub fn tokenize(src: str) -> Vec<Token> {
+    let out: Vec<Token> = []
+    let i: u64 = 0
+    while i < src.len() {
+        let c = src.byte(i)
+        let start = i
+        if c == '/' && at(src, i + 1) == '*' {
+            i += 2
+            while i < src.len() && !(src.byte(i) == '*' && at(src, i + 1) == '/') {
+                i += 1
+            }
+            i = std.num.min(i + 2, src.len())
+        } else if space(c) {
+            while space(at(src, i)) {
+                i += 1
+            }
+            out.push(token(.Whitespace, " ", start, i))
+        } else if c == '"' || c == '\'' {
+            let t = scan_string(src, i)
+            i = t.end
+            out.push(move t)
+        } else if number_at(src, i) {
+            let end = scan_number(src, i)
+            let number: str = src[start..end].clone()
+            if at(src, end) == '%' {
+                i = end + 1
+                out.push(token(.Percentage, number.clone(), start, i))
+            } else if ident_at(src, end) {
+                let unit = scan_name(src, end)
+                i = unit.end
+                out.push(Token { kind: .Dimension, value: number.clone(), unit: unit.text.clone(), start: start, end: i })
+            } else {
+                i = end
+                out.push(token(.Number, number.clone(), start, i))
+            }
+        } else if c == '<' && at(src, i + 1) == '!' && at(src, i + 2) == '-' && at(src, i + 3) == '-' {
+            i += 4
+            out.push(token(.Cdo, "", start, i))
+        } else if c == '-' && at(src, i + 1) == '-' && at(src, i + 2) == '>' {
+            i += 3
+            out.push(token(.Cdc, "", start, i))
+        } else if ident_at(src, i) {
+            let name = scan_name(src, i)
+            if at(src, name.end) == '(' {
+                i = name.end + 1
+                out.push(token(.Function, name.text.clone(), start, i))
+            } else {
+                i = name.end
+                out.push(token(.Ident, name.text.clone(), start, i))
+            }
+        } else if c == '#' && (name_char(at(src, i + 1)) || escape_at(src, i + 1)) {
+            let name = scan_name(src, i + 1)
+            i = name.end
+            out.push(token(.Hash, name.text.clone(), start, i))
+        } else if c == '@' && ident_at(src, i + 1) {
+            let name = scan_name(src, i + 1)
+            i = name.end
+            out.push(token(.AtKeyword, name.text.clone(), start, i))
+        } else {
+            i += 1
+            if punctuation(c) is .Some(kind) {
+                out.push(token(kind, "", start, i))
+            } else {
+                let one = std.bytes.Bytes.new()
+                one.push_byte(c)
+                out.push(token(.Delim, text_of(move one), start, i))
+            }
+        }
+    }
+    out
+}

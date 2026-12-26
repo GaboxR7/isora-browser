@@ -1,0 +1,148 @@
+namespace browser
+
+priv fn show_url(text: str) -> str {
+    match browser.parse_url(text) {
+        .Some(u) => "${u.secure} ${u.host} ${u.port} ${u.path}",
+        .None => "none",
+    }
+}
+
+test "url parsing" {
+    assert show_url("example.com") == "true example.com 443 /"
+    assert show_url("http://a.test:8080/x?y=1") == "false a.test 8080 /x?y=1"
+    assert show_url("https://a.test?q") == "true a.test 443 /?q"
+    assert show_url("ftp://a.test") == "none"
+    assert show_url("a.test:0") == "none"
+    assert show_url("a.test:99999999999999999999") == "none"
+    assert show_url("user@a.test") == "none"
+}
+
+test "relative links" {
+    let base = "https://a.test/d/e.html?x=/y"
+    assert browser.resolve(base, "f.html") == "https://a.test:443/d/f.html"
+    assert browser.resolve(base, "/r") == "https://a.test:443/r"
+    assert browser.resolve(base, "//b.test/") == "https://b.test/"
+    assert browser.resolve(base, "javascript:alert(1)") == ""
+    assert browser.resolve(base, "#top") == ""
+}
+
+test "page text, links and hidden elements" {
+    let out = browser.lines("<title>T</title><style>x</style><h1>Head</h1><p>one <a href=n>next</a> two<script>no</script>", "http://a.test/")
+    assert out.len() == 4
+    assert out[0].text == "Head" && out[0].heading
+    assert out[1].text == "one"
+    assert out[2].text == "next" && out[2].href == "http://a.test:80/n"
+    assert out[3].text == "two"
+}
+
+test "typed text becomes an address or a search" {
+    assert browser.destination("  ") == "blood:inicio"
+    assert browser.destination("example.com") == "https://example.com"
+    assert browser.destination("http://a.test") == "http://a.test"
+    assert browser.destination("blood lang & more") == "https://lite.duckduckgo.com/lite/?q=blood+lang+%26+more"
+}
+
+test "search redirects are unwrapped" {
+    let wrapped = "https://duckduckgo.com:443/l/?uddg=https%3A%2F%2Fa.test%2Fx%3Fy%3D1&rut=z"
+    assert browser.unwrap_redirect(wrapped) == "https://a.test/x?y=1"
+    assert browser.unwrap_redirect("https://a.test/?uddg=1") == "https://a.test/?uddg=1"
+}
+
+test "stored lists round-trip" {
+    let list: Vec<Entry> = [Entry { url: "https://a.test/", title: "A\ttab" }]
+    let back = browser.deserialize(browser.serialize(list))
+    assert back.len() == 1 && back[0].url == "https://a.test/" && back[0].title == "A tab"
+}
+
+test "latin-1 fallback" {
+    let raw: Vec<u8> = b"a\xe9"
+    assert browser.from_latin1(raw) == "aé"
+}
+test "search forms are found and sent like a browser does" {
+    let page = "<form action=/buscar><input type=hidden name=l value=es><input name=q placeholder=Buscar></form><form method=post><input name=u></form>"
+    let found = browser.forms(page, "https://a.test/inicio")
+    assert found.len() == 1 && found[0].label == "Buscar"
+    assert browser.form_url(found[0], "hola mundo") == "https://a.test:443/buscar?l=es&q=hola+mundo"
+}
+
+test "plain text, lists, images and preformatted blocks" {
+    let plain = browser.lines("uno\ndos", "http://a.test/")
+    assert plain.len() == 2 && plain[1].text == "dos"
+    let out = browser.lines("<ul><li>a</li></ul><img alt=gato><pre>x  y</pre>", "http://a.test/")
+    assert out.len() == 3 && out[2].text == "x  y"
+}
+test "tab labels are short and name the new tab page" {
+    assert browser.tab_label("Inicio", "blood:inicio") == "Nueva pestaña"
+    assert browser.tab_label("", "http://a.test") == "http://a.test"
+    assert browser.tab_label("abcdefghijklmnopqrstu", "u") == "abcdefghijklmnopqr…"
+}
+
+test "tabs keep their own page" {
+    let s = State { address: "a", query: "", current: "https://a.test/", status: "", lines: [], back: [], ahead: [], bookmarks: [], visits: [], title: "A", forms: [], typed: [], pending: [], tabs: [browser.empty_tab()], active: 0 }
+    browser.new_tab(mut s)
+    assert s.tabs.len() == 2 && s.active == 1 && s.current == "blood:inicio"
+    browser.select_tab(mut s, 0)
+    assert s.title == "A" && s.current == "https://a.test/"
+    browser.close_tab(mut s, 0)
+    assert s.tabs.len() == 1 && s.current == "blood:inicio"
+    browser.close_tab(mut s, 0)
+    assert s.tabs.len() == 1
+}
+test "bridge records become a document" {
+    let rs = std.bytes.Bytes.new()
+    for c in "E|0|html;E|1|body;E|2|a|href|x;T|3|uno;T|2|dos;".chars() {
+        rs.push_byte(if c == '|' { 31 } else if c == ';' { 30 } else { c.to_u8() })
+    }
+    let text = try { rs.to_str()? } catch { std.Malformed { .. } => "" }
+    let out = browser.lines_of(browser.document(text), "http://a.test/")
+    assert out.len() == 2 && out[0].href == "http://a.test:80/x" && out[1].text == "dos"
+}
+
+test "html5ever parses through the bridge" {
+    provide { Bridge } {
+        let doc = browser.parse_page("<table><tr><td>a</table><p>b<p>c")
+        assert doc.query(0, "tbody") is .Some
+        assert doc.query_all(0, "p").len() == 2
+    }
+}
+test "css and attributes hide content" {
+    let doc = html.parse("<style>.ad{display:none}</style><p class=ad>anuncio</p><p style=\"visibility: hidden\">no</p><p hidden>no</p><p>sí</p>")
+    browser.prune_hidden(mut doc)
+    let out = browser.lines_of(doc, "http://a.test/")
+    assert out.len() == 1 && out[0].text == "sí"
+}
+
+test "searching a page ignores case" {
+    assert browser.found("Hola Mundo", "mundo") && browser.found("x", "")
+    assert !browser.found("Hola", "adiós")
+}
+
+test "the page cache is small and keeps the newest copy" {
+    let cache: Vec<Cached> = []
+    for i in 0..8u64 {
+        browser.remember(mut cache, Cached { url: "u$i", title: "", lines: [], forms: [] })
+    }
+    browser.remember(mut cache, Cached { url: "u5", title: "n", lines: [], forms: [] })
+    assert cache.len() == 5 && cache[4].url == "u5" && cache[4].title == "n"
+}
+test "tabs are saved, restored and remembered when closed" {
+    let s = State { address: "", query: "", current: "blood:inicio", status: "", lines: [], back: [], ahead: [], bookmarks: [], visits: [], title: "", forms: [], typed: [], pending: [], tabs: [browser.empty_tab()], active: 0 }
+    browser.restore_session(mut s, [Entry { url: "https://a.test/", title: "A" }])
+    assert s.tabs.len() == 2 && browser.session_of(s).len() == 1
+    browser.select_tab(mut s, 1)
+    assert browser.unloaded(s) && s.current == "https://a.test/"
+    browser.close_tab(mut s, 1)
+    assert s.closed.len() == 1 && s.closed[0] == "https://a.test/" && browser.session_of(s).is_empty()
+}
+test "pages ask for each of their first images once" {
+    let out = browser.lines("<img src=/a.png alt=A><img src=/a.png><img src=b.jpg><img src=data:x alt=d>", "http://a.test/")
+    let wanted = browser.wanted_images(out)
+    assert wanted.len() == 2 && wanted[0] == "http://a.test:80/a.png"
+}
+
+test "live image is decoded and shrunk" {
+    provide { WinHttp, Bridge } {
+        let picture = browser.load_picture("https://www.google.com/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png")
+        assert picture is .Some(p) && p.w <= 640 && p.rgba.len() == p.w * p.h * 4
+    }
+}

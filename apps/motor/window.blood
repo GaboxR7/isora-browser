@@ -1,0 +1,1907 @@
+namespace motor
+
+/// The parts of Windows that windows, keys and the mouse need.
+pub extern service User {
+    fn register(@ptr class: [u64]) -> u32 = "RegisterClassExW";
+    fn create(extra: u32, @ptr class: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, instance: u64, param: u64) -> u64 = "CreateWindowExW";
+    fn show(window: u64, how: i32) -> i32 = "ShowWindow";
+    fn alive(window: u64) -> i32 = "IsWindow";
+    fn client(window: u64, @ptr mut rect: [i32]) -> i32 = "GetClientRect";
+    fn get_dc(window: u64) -> u64 = "GetDC";
+    fn release_dc(window: u64, dc: u64) -> i32 = "ReleaseDC";
+    fn validate(window: u64, rect: u64) -> i32 = "ValidateRect";
+    fn peek(@ptr mut message: [u64], window: u64, first: u32, last: u32, remove: u32) -> i32 = "PeekMessageW";
+    fn translate(@ptr message: [u64]) -> i32 = "TranslateMessage";
+    fn dispatch(@ptr message: [u64]) -> i64 = "DispatchMessageW";
+    fn wait(ms: u32) = "bb_wait";
+    fn next_frame() -> u32 = "bb_frame_next";
+    fn now() -> u64 = "bb_now";
+    fn hold(window: u64, on: u32) = "bb_frame_hold";
+    fn shortcut(key: u32, page: u32) -> u32 = "bb_shortcut";
+    fn drop(owner: u64, dc: u64, x: i32, y: i32, w: i32, h: i32, line: i32) = "bb_drop";
+    // The user's things and the browser's own pages (`user.rs`).
+    fn mode(mode: u32) = "bb_mode";
+    fn new_window(private: u32, @ptr url: [u8], len: u64) = "bb_new_window";
+    fn setting(@ptr name: [u8], len: u64, @ptr mut out: [u8], cap: u64) -> u64 = "bb_setting";
+    fn set(@ptr line: [u8], len: u64) = "bb_set";
+    fn act(@ptr query: [u8], len: u64) -> u32 = "bb_do";
+    fn loads() -> u32 = "bb_downloads_state";
+    fn keep_icon(@ptr url: [u8], len: u64, @ptr data: [u8], size: u64) = "bb_icon_keep";
+    fn kept_icon(@ptr url: [u8], len: u64, @ptr mut out: [u8], cap: u64) -> u64 = "bb_icon_kept";
+    fn matching(@ptr typed: [u8], len: u64, most: u32, @ptr mut out: [u8], cap: u64) -> u64 = "bb_past_match";
+    fn title(window: u64, @ptr text: [u16]) -> i32 = "SetWindowTextW";
+    fn cursor(instance: u64, id: u64) -> u64 = "LoadCursorW";
+    fn icon(size: u32) -> u64 = "bb_icon";
+    fn set_cursor(cursor: u64) -> u64 = "SetCursor";
+    fn key(code: i32) -> i16 = "GetKeyState";
+    fn open_clipboard(window: u64) -> i32 = "OpenClipboard";
+    fn close_clipboard() -> i32 = "CloseClipboard";
+    fn clipboard(format: u32) -> u64 = "GetClipboardData";
+    fn lock(memory: u64) -> u64 = "GlobalLock";
+    fn unlock(memory: u64) -> i32 = "GlobalUnlock";
+    fn read_text(@ptr mut out: [u16], source: u64, max: i32) -> u64 = "lstrcpynW";
+    fn scaling(context: i64) -> i32 = "SetProcessDpiAwarenessContext";
+    fn frame(window: u64, attribute: u32, @ptr value: [u32], size: u32) -> i32 = "DwmSetWindowAttribute";
+    fn dpi(window: u64) -> u32 = "GetDpiForWindow";
+    fn place(window: u64, after: u64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos";
+    fn module(@ptr name: [u16]) -> u64 = "GetModuleHandleW";
+    fn address(module: u64, @ptr name: [u8]) -> u64 = "GetProcAddress";
+    fn allocate(flags: u32, size: u64) -> u64 = "LocalAlloc";
+    fn store(target: u64, @ptr source: [u16], size: u64) = "RtlMoveMemory";
+    // The window's frame, menus and favorites (`frame.rs`).
+    fn take_frame(window: u64) = "bb_frame_take";
+    fn frame_state(window: u64, tabs_end: i32) -> u32 = "bb_frame_state";
+    fn watch(window: u64) = "bb_frame_watch";
+    fn full(window: u64, on: u32) = "bb_frame_full";
+    fn close(window: u64) = "bb_frame_close";
+    fn menu(window: u64, @ptr lines: [u8], len: u64, x: i32, y: i32, left: u32) -> u32 = "bb_menu";
+    fn word(@ptr text: [u8], len: u64, page: u32, @ptr mut out: [u8], cap: u64) -> u64 = "bb_word";
+    // Extensions (`extensions.rs`), used by `extensions.blood`.
+    fn extension_here(hidden: u32, @ptr url: [u8], len: u64) -> u32 = "bb_extension_here";
+    fn extension_add(session: u64, window: u64, hidden: u32, @ptr url: [u8], len: u64, @ptr version: [u8], size: u64) = "bb_extension_add";
+    fn extension_ready(there: u32, window: u64, hidden: u32, @ptr mut out: [u8], cap: u64) -> u64 = "bb_extension_ready";
+    fn extension_do(hidden: u32, @ptr id: [u8], len: u64, what: u32) = "bb_extension_do";
+    fn extensions(hidden: u32, @ptr mut out: [u8], cap: u64) -> u64 = "bb_extensions";
+    fn read_marks(hidden: u32, @ptr mut out: [u8], cap: u64) -> u64 = "bb_marks_read";
+    fn write_marks(hidden: u32, @ptr data: [u8], len: u64) -> u32 = "bb_marks_write";
+    fn place_back(window: u64, hidden: u32) -> u32 = "bb_frame_place";
+    fn other(@ptr url: [u8], len: u64) -> u32 = "bb_frame_other";
+    fn sent(@ptr mut out: [u8], cap: u64) -> u64 = "bb_frame_sent";
+    fn copy(window: u64, @ptr data: [u8], len: u64) = "bb_copy";
+    fn add_past(hidden: u32, @ptr visit: [u8], len: u64) = "bb_past_add";
+    fn save_past(hidden: u32, clear: u32) = "bb_past_save";
+    fn complete(hidden: u32, @ptr typed: [u8], len: u64, @ptr mut out: [u8], cap: u64) -> u64 = "bb_past_complete";
+    fn list_past(hidden: u32, most: u32, @ptr mut out: [u8], cap: u64) -> u64 = "bb_past_list";
+    fn read_session(hidden: u32, @ptr mut out: [u8], cap: u64) -> u64 = "bb_session_read";
+    fn write_session(hidden: u32, @ptr data: [u8], len: u64) = "bb_session_write";
+}
+
+// Kinds of window, for `User.mode`.
+const HIDDEN: u32 = 1
+const PRIVATE: u32 = 2
+const ANOTHER: u32 = 4
+
+/// Height of the tabs and the toolbar together, without the bookmarks.
+const BAR: i64 = 79
+/// Sent by the checks to save what the window would show.
+const PHOTO: u32 = 0x8001
+/// Asks `Bridge.fetch` for a page: the server's code in 4 bytes, and its bytes.
+const PAGE: u32 = 0xFFFFFFFF
+
+/// What a visit does to the way back of its tab.
+const STAY: u64 = 0
+const FORTH: u64 = 1
+const TO_BACK: u64 = 2
+const TO_AHEAD: u64 = 3
+/// `Web` keeps the way back itself.
+const INSIDE: u64 = 4
+
+@derive(Copy, Eq)
+priv enum Focus { None, Address, Field }
+
+/// One page with its own history.
+pub struct Tab {
+    loaded: Loaded
+    /// The page of `Web` that covers ours, or 0.
+    web: u64
+    layout: page.Layout
+    scroll: i64
+    back: Vec<str>
+    ahead: Vec<str>
+    title: str
+    /// It stays at the left, small.
+    pinned: bool
+    /// 1 if it sounds, 2 if the user silenced it.
+    sound: u64
+    /// Its icon once it arrived, where it comes from and its download, or 0.
+    icon: Vec<Picture>
+    icon_url: str
+    icon_fetch: u64
+    /// Where the page is gliding to.
+    target: i64
+    /// The page of `Web` left behind for a page of our own engine: the way back
+    /// is immediate while it lasts.
+    kept: u64
+    kept_url: str
+    kept_title: str
+    /// What `web.blood` knows of each of the two, and the last address that the
+    /// first one told.
+    mind: Mind
+    kept_mind: Mind
+    told_url: str
+    told_title: str
+    kept_told_url: str
+    kept_told_title: str
+    /// The page of `Web` that opened this one, or 0.
+    opener: u64
+    loading: bool
+    /// Its page of `Web` was closed and has to be loaded again.
+    dropped: bool
+    /// The download of the next page or 0, its address, and what it does to the way back.
+    coming: u64
+    coming_url: str
+    coming_how: u64
+}
+
+/// A bookmark or a folder in their bar, with its place.
+pub struct Chip {
+    x: i64
+    w: i64
+    label: str
+    /// "" for a folder.
+    url: str
+    mark: u64
+}
+
+pub struct State {
+    session: u64
+    window: u64
+    /// Never shown and always silent: used by the checks.
+    hidden: bool
+    photo: str
+    /// Size as the page sees it, and in real pixels.
+    w: i64
+    h: i64
+    wide: i64
+    tall: i64
+    dpi: i64
+    bitmap: u64
+    dc: u64
+    tabs: Vec<Tab>
+    /// The tab that is shown.
+    at: u64
+    /// Addresses of the tabs that were closed.
+    closed: Vec<str>
+    /// Favorites, as address TAB title.
+    marks: Vec<str>
+    /// The part of the bar under the mouse, and what `frame_state` last said.
+    over: u64
+    frame: u32
+    can_go_ahead: bool
+    /// A video covers the whole screen.
+    full: bool
+    /// Only the bar has to be drawn again.
+    bar: bool
+    /// Only the page did, because it moved.
+    moved: bool
+    /// How long the last step of a movement was seen, in microseconds.
+    pace: i64
+    /// When the page was laid out last.
+    laid: u64
+    /// Where the page was when it was last drawn.
+    drawn: i64
+    /// The scroll bar is being dragged.
+    grab: bool
+    focus: Focus
+    /// Text being edited: the address, or the field `field`.
+    text: str
+    /// Where the next letter goes, and how the address would go on.
+    caret: u64
+    hint: str
+    all: bool
+    field: u64
+    dirty: bool
+    /// The favorites could be read, so they can be written.
+    marks_ok: bool
+    /// The tabs as they were last saved, and pages visited since the last time.
+    saved: str
+    visits: u64
+    /// How many times Chromium ended by itself.
+    crashes: u64
+    /// An incognito window.
+    private: bool
+    /// Settings: the bookmarks always in sight, the button of the first page, and
+    /// the search engine.
+    shelf: bool
+    house: bool
+    search: str
+    search_name: str
+    /// What the bar of bookmarks shows, and how many there are for it.
+    chips: Vec<Chip>
+    shelved: u64
+    /// Icons of sites that were kept, by their server.
+    icons: Vec<Picture>
+    /// How the downloads go, as `bb_downloads_state` says.
+    loads: u32
+    /// Addresses that the last menu offered.
+    offered: Vec<str>
+    /// The current tab is being dragged.
+    drag: bool
+    /// What the page of `Web` has to do once it is there, or 0.
+    after: u32
+    /// Height of the bar when the page was last placed.
+    bar_was: i64
+    /// The list under the address, the line picked and the one under the mouse,
+    /// what was typed, and its drawing.
+    lines: Vec<Line>
+    listing: bool
+    line: u64
+    line_over: u64
+    wrote: str
+    list_dc: u64
+    list_bitmap: u64
+    list_w: i64
+    list_dpi: i64
+    /// How much memory the programs of Chromium may hold.
+    tops: Tops
+    /// Where the pages closed for being out of sight were.
+    places: Vec<Place>
+    arrow: u64
+    hand: u64
+    beam: u64
+}
+
+/// Registers a window class whose procedure is Windows' own default one:
+/// every message that matters is read from the queue before it gets there.
+priv fn open_window(hidden: bool) -> u64 needs { User } {
+    // The window works in real pixels and scales its own drawing.
+    let _ = User.scaling(-4)
+    let instance = User.module(wide("kernel32.dll"))
+    let user = User.module(wide("user32.dll"))
+    let procedure = User.address(user, std.bytes.of_str("DefWindowProcW\0"))
+    let name = wide("ISORA")
+    let kept = User.allocate(0x40, 64)
+    if procedure == 0 || kept == 0 {
+        return 0
+    }
+    User.store(kept, name, name.len() * 2)
+    // WNDCLASSEXW: size 80, style 0; extra bytes; instance, icon, no cursor, no brush, no menu.
+    let class: Vec<u64> = [80, procedure, 0, instance, User.icon(48), 0, 0, 0, kept, User.icon(20)]
+    if User.register(class) == 0 {
+        return 0
+    }
+    let style: u32 = 0x02CF0000
+    let anywhere: i32 = -2147483648
+    let window = User.create(0, name, wide("Isora Browser"), style, anywhere, anywhere, 1216, 840, 0, 0, instance, 0)
+    if window != 0 {
+        User.take_frame(window)
+        let dpi = screen_dpi(window)
+        let _ = User.place(window, 0, 0, 0, (1216 * dpi / 96).to_i32(), (840 * dpi / 96).to_i32(), 0x16)
+        let _ = User.frame(window, 20, [1], 4)
+        // The line that Windows draws around it.
+        let _ = User.frame(window, 34, [0x322E2E], 4)
+        let large = User.place_back(window, if hidden { 1 } else { 0 }) == 1
+        if !hidden {
+            let _ = User.show(window, if large { 3 } else { 1 })
+        }
+    }
+    window
+}
+
+/// Dots per inch where the window is; 96 is a scale of 100 %.
+priv fn screen_dpi(window: u64) -> i64 needs { User } {
+    std.num.max(User.dpi(window).to_i64(), 96)
+}
+
+/// Height of the bar in real pixels.
+priv fn bar_pixels(s: State) -> i32 {
+    if s.full { 0 } else { ((bar_height(s) * s.dpi + 95) / 96).to_i32() }
+}
+
+priv fn view_height(s: State) -> i64 {
+    std.num.max(s.h - bar_height(s), 1)
+}
+
+priv fn relayout(mut s: State) needs { page.Fonts } {
+    s.tabs[s.at].loaded.reshaped = false
+    s.tabs[s.at].layout = page.lay_out(s.tabs[s.at].loaded.page, s.w, view_height(s))
+    move_to(mut s, s.tabs[s.at].scroll)
+}
+
+priv fn move_to(mut s: State, y: i64) {
+    s.tabs[s.at].scroll = std.num.clamp(y, 0, std.num.max(s.tabs[s.at].layout.height - view_height(s), 0))
+    s.tabs[s.at].target = s.tabs[s.at].scroll
+    s.dirty = true
+}
+
+/// The page moves by multiples of this, which are whole pixels on the screen:
+/// so what was drawn can be moved instead of drawn again.
+priv fn stride(dpi: i64) -> i64 {
+    let a: i64 = 96
+    let b = dpi
+    while b != 0 {
+        let rest = a % b
+        a = b
+        b = rest
+    }
+    96 / a
+}
+
+/// Glides to `y`. The checks get there at once.
+priv fn aim_at(mut s: State, y: i64) {
+    if s.hidden {
+        move_to(mut s, y)
+        return
+    }
+    let unit = stride(s.dpi)
+    s.tabs[s.at].target = std.num.clamp((y + unit / 2) / unit * unit, 0, std.num.max(s.tabs[s.at].layout.height - view_height(s), 0))
+}
+
+/// One step towards where the page is going. Returns whether there are more.
+priv fn glide(mut s: State) -> bool {
+    let gap = s.tabs[s.at].target - s.tabs[s.at].scroll
+    if gap == 0 {
+        return false
+    }
+    let unit = stride(s.dpi)
+    let step = gap * s.pace / 60000 / unit * unit
+    if step == 0 {
+        step = if gap > unit { unit } else if gap < 0 - unit { 0 - unit } else { gap }
+    }
+    s.tabs[s.at].scroll += step
+    s.moved = true
+    true
+}
+
+/// Goes to the place of the page with that name, as in `page#name`.
+priv fn jump(mut s: State, name: str) {
+    let id = decode_percent(name)
+    if id.is_empty() || id == "top" {
+        move_to(mut s, 0)
+        return
+    }
+    let target = dom.NONE
+    let at = s.tabs[s.at].loaded.page.doc.next_in_tree(0, 0)
+    while at != dom.NONE && target == dom.NONE {
+        if s.tabs[s.at].loaded.page.doc.nodes[at].kind is .Element {
+            let called = s.tabs[s.at].loaded.page.doc.attr(at, "id") ?? ""
+            let anchor = if s.tabs[s.at].loaded.page.doc.name_of(at) == "a" { s.tabs[s.at].loaded.page.doc.attr(at, "name") ?? "" } else { "" }
+            if called == id || anchor == id {
+                target = at
+            }
+        }
+        at = s.tabs[s.at].loaded.page.doc.next_in_tree(0, at)
+    }
+    if target == dom.NONE {
+        return
+    }
+    // What is drawn first of it, or of what comes after it.
+    let best = dom.NONE
+    let y: i64 = 0
+    for i in s.tabs[s.at].layout.items {
+        if (i.paint is .Text || i.paint is .Image) && i.node != 0 && i.node >= target && (best == dom.NONE || i.node < best) {
+            best = i.node
+            y = if i.paint is .Text { i.y - i.h } else { i.y }
+        }
+    }
+    if best != dom.NONE {
+        move_to(mut s, y - 8)
+    }
+}
+
+/// Whether `url` goes to `Web` and not to our own engine (`pick.blood`).
+priv fn for_web(s: State, url: str) -> bool needs { Web } {
+    web_page(url) && engine_for(s.hidden, url, false) == BY_CHROMIUM
+}
+
+priv fn named(mut s: State, title: str) needs { User } {
+    s.tabs[s.at].title = title.clone()
+    s.bar = true
+    let bytes: Vec<u8> = []
+    room(mut bytes, 1024)
+    let n = User.word(std.bytes.of_str(title), title.len(), 0, mut bytes.items.slice_mut(0, 1024), 1024)
+    let said = if n > 1024 { title.clone() } else { text_of(bytes, n) }
+    let _ = User.title(s.window, wide("$said - Isora Browser"))
+}
+
+priv fn text_of(bytes: Vec<u8>, n: u64) -> str {
+    let text = std.bytes.Bytes.new()
+    for i in 0..n {
+        text.push_byte(bytes[i])
+    }
+    try { text.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+/// What Isora says, in the language in use (`words.rs`).
+pub fn word(text: str) -> str needs { Gdi } {
+    let bytes: Vec<u8> = []
+    room(mut bytes, 1024)
+    let n = Gdi.word(std.bytes.of_str(text), text.len(), 0, mut bytes.items.slice_mut(0, 1024), 1024)
+    if n > 1024 { text.clone() } else { text_of(bytes, n) }
+}
+
+/// The same with a name where the text has {0}.
+pub fn word_with(text: str, name: str) -> str needs { Gdi } {
+    word(text).replace("{0}", name)
+}
+
+/// A page of ours with its marked texts (`fill` in `words.rs`) in that language.
+pub fn said_page(source: str) -> str needs { Bridge } {
+    let cap = source.len() * 3 + 64
+    let bytes: Vec<u8> = []
+    room(mut bytes, cap)
+    let n = Bridge.word(std.bytes.of_str(source), source.len(), 1, mut bytes.items.slice_mut(0, cap), cap)
+    if n > cap { source.clone() } else { text_of(bytes, n) }
+}
+
+/// Room to read `n` bytes.
+priv fn room(mut bytes: Vec<u8>, n: u64) {
+    bytes.reserve(n)
+    while bytes.len() < n {
+        bytes.push(0)
+    }
+}
+
+/// Remembers a page that was visited.
+priv fn remember(mut s: State, url: str, title: str) needs { User } {
+    if !web_page(url) {
+        return
+    }
+    let line = "$url\t$title"
+    User.add_past(if s.hidden { 1 } else { 0 }, std.bytes.of_str(line), line.len())
+    s.visits += 1
+    if s.visits >= 12 {
+        s.visits = 0
+        User.save_past(if s.hidden { 1 } else { 0 }, 0)
+    }
+}
+
+/// The tab that shows a page of `Web`, or how many tabs there are.
+priv fn tab_of(s: State, web: u64) -> u64 {
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].web == web {
+            return i
+        }
+    }
+    s.tabs.len()
+}
+
+/// Keeps addresses and titles up to date with the pages of `Web`, and opens
+/// and closes the tabs that they ask for.
+priv fn follow_web(mut s: State) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let ahead = !s.tabs[s.at].ahead.is_empty() || (s.tabs[s.at].web != 0 && can_go_on(s.tabs[s.at].web))
+    if ahead != s.can_go_ahead {
+        s.can_go_ahead = ahead
+        s.bar = true
+    }
+    // Opening and closing tabs waits until all have been looked at.
+    let asked: Vec<str> = []
+    let from: Vec<u64> = []
+    let born: Vec<u64> = []
+    let parents: Vec<u64> = []
+    let gone: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let have: u64 = 4096
+    room(mut bytes, have)
+    for i in 0..s.tabs.len() {
+        let web = s.tabs[i].web
+        if web != 0 && cell_of(web, P_DEAD) != 0 {
+            // Chromium ended. The page is loaded again when it is shown.
+            close_page(web)
+            s.tabs[i].web = 0
+            s.crashes += 1
+            // If it keeps ending, only the user asks for it again.
+            s.tabs[i].dropped = s.crashes <= 5
+            web = 0
+        }
+        let loading = s.tabs[i].coming != 0 || (web != 0 && page_loading(web))
+        if loading != s.tabs[i].loading {
+            s.tabs[i].loading = loading
+            s.bar = true
+        }
+        let sound: u64 = if web == 0 { 0 } else if s.tabs[i].mind.muted { 2 } else if page_sounds(web) { 1 } else { 0 }
+        if sound != s.tabs[i].sound {
+            s.tabs[i].sound = sound
+            s.bar = true
+        }
+        if web == 0 {
+            continue
+        }
+        if s.after != 0 && i == s.at && !loading {
+            do_in(web, s.after)
+            s.after = 0
+        }
+        let parts: Vec<str> = [page_address(web), page_title(web)]
+        if parts[1].is_empty() && parts[0] == s.tabs[i].told_url {
+            // A page that is closing says none.
+            parts[1] = s.tabs[i].told_title.clone()
+        }
+        // `P_FRESH` tells once that a page finished: what was told may be old even if it
+        // looks the same.
+        if take_cell(web, P_FRESH) != 0 || parts[0] != s.tabs[i].told_url || parts[1] != s.tabs[i].told_title {
+            s.tabs[i].told_title = parts[1].clone()
+            if parts[0] != s.tabs[i].told_url {
+                s.tabs[i].told_url = parts[0].clone()
+                went_on(mut s.tabs[i].mind, web)
+            }
+            if parts[0].starts_with("http") {
+                if parts[0] != s.tabs[i].loaded.url {
+                    // The user went on inside `Web`.
+                    end_coming(mut s.tabs[i])
+                }
+                s.tabs[i].loaded.url = parts[0].clone()
+                want_icon(s.session, s.window, mut s.tabs[i])
+                remember(mut s, parts[0], parts[1])
+            }
+            if !parts[1].is_empty() {
+                s.tabs[i].title = parts[1].clone()
+                if i == s.at {
+                    let _ = User.title(s.window, wide("${parts[1]} - Isora Browser"))
+                }
+            }
+            s.bar = true
+        }
+        if s.tabs[i].mind.back_to > 0 && !loading && s.tabs[i].told_url.starts_with("http") {
+            go_down(mut s.tabs[i].mind, web)
+        }
+        loop {
+            let link = next_popup(web)
+            if link.is_empty() {
+                break
+            }
+            asked.push(link)
+            from.push(web)
+        }
+        loop {
+            let child = next_child(web)
+            if child == 0 {
+                break
+            }
+            born.push(child)
+            parents.push(web)
+        }
+        if page_gone(web) {
+            gone.push(web)
+        }
+    }
+    for k in 0..asked.len() {
+        let url = asked[k].clone()
+        if url.starts_with(">") {
+            if from[k] == s.tabs[s.at].web {
+                go(mut s, url[1..url.len()].clone())
+            }
+        } else if url.starts_with("<") {
+            open_behind(mut s, url[1..url.len()].clone())
+        } else {
+            new_tab(mut s, url, false)
+        }
+    }
+    for k in 0..born.len() {
+        adopt(mut s, born[k], parents[k])
+    }
+    for web in gone {
+        let i = tab_of(s, web)
+        if i < s.tabs.len() {
+            close_tab(mut s, i)
+        }
+    }
+    if User.alive(s.window) != 0 {
+        restore(mut s)
+    }
+}
+
+/// Gives a tab to a page that another page opened.
+priv fn adopt(mut s: State, web: u64, opener: u64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let behind = cell_of(web, P_BEHIND) != 0
+    if !behind {
+        rest(mut s)
+    }
+    s.tabs.push(empty_tab(s.session))
+    let i = s.tabs.len() - 1
+    unload(mut s.tabs[i].loaded)
+    s.tabs[i].loaded = load(s.session, COVERED, s.w)
+    s.tabs[i].loaded.url = "about:blank"
+    s.tabs[i].title = "Cargando…"
+    s.tabs[i].web = web
+    // It is out of sight until `wake`.
+    s.tabs[i].mind = new_mind(Web.now())
+    s.tabs[i].mind.asleep = Web.now()
+    s.tabs[i].opener = opener
+    s.bar = true
+    if !behind {
+        s.at = i
+        wake(mut s)
+    }
+}
+
+/// Loads again the page of a tab that had been closed to save memory.
+priv fn restore(mut s: State) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    if s.tabs[s.at].dropped {
+        s.tabs[s.at].dropped = false
+        // What a page wrote by itself has no address to load it from.
+        let url = s.tabs[s.at].loaded.url.clone()
+        if web_page(url) {
+            visit(mut s, url, true, STAY)
+        } else {
+            visit(mut s, HOME.clone(), false, STAY)
+        }
+    }
+}
+
+/// Forgets the page that was on its way.
+priv fn end_coming(mut t: Tab) needs { Bridge } {
+    if t.coming != 0 {
+        Bridge.end_fetch(t.coming)
+        t.coming = 0
+    }
+}
+
+/// Closes the page of `Web` that was left behind.
+priv fn drop_kept(mut t: Tab) needs { Web } {
+    if t.kept != 0 {
+        close_page(t.kept)
+        t.kept = 0
+    }
+}
+
+/// Changes the way back of a tab that leaves its page.
+priv fn step(mut t: Tab, how: u64) {
+    let here = t.loaded.url.clone()
+    if how == FORTH {
+        t.back.push(here)
+        t.ahead.clear()
+    } else if how == TO_BACK {
+        t.back.truncate(t.back.len() - 1)
+        t.ahead.push(here)
+    } else if how == TO_AHEAD {
+        t.ahead.truncate(t.ahead.len() - 1)
+        t.back.push(here)
+    } else if how == INSIDE {
+        t.ahead.clear()
+    }
+}
+
+/// Loads `url` and shows it. A page of our own engine is downloaded while the
+/// window goes on; `take_pages` shows it when it arrives. `whole` uses `Web`
+/// whatever the site is.
+priv fn visit(mut s: State, url: str, whole: bool, how: u64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    end_coming(mut s.tabs[s.at])
+    s.focus = .None
+    s.hint = ""
+    s.after = 0
+    s.dirty = true
+    if !whole && web_page(url) && !video_site(url) && !video_file(url) && !for_web(s, url) {
+        s.tabs[s.at].coming = fetch(s.session, [url.clone()], PAGE, s.window)
+        s.tabs[s.at].coming_url = url.clone()
+        s.tabs[s.at].coming_how = how
+        return
+    }
+    step(mut s.tabs[s.at], how)
+    let title = s.tabs[s.at].title.clone()
+    if whole || for_web(s, url) {
+        show_web(mut s, url)
+        if s.tabs[s.at].web == 0 {
+            unload(mut s.tabs[s.at].loaded)
+            s.tabs[s.at].loaded = load(s.session, url, s.w)
+        }
+    } else {
+        park(mut s, title)
+        unload(mut s.tabs[s.at].loaded)
+        s.tabs[s.at].loaded = load(s.session, url, s.w)
+    }
+    shown(mut s, url)
+}
+
+/// What the pages of this window have in common, for `sheets.blood`.
+priv fn how_of(s: State) -> u64 {
+    (if s.hidden { FOR_CHECKS } else { 0u64 }) + (if s.private { KEEPS_NOTHING } else { 0u64 })
+}
+
+/// Shows `url` in the page of `Web`.
+priv fn show_web(mut s: State, url: str) needs { WinHttp, Bridge, Gdi, User, Player, Web } {
+    named(mut s, "Cargando…")
+    if s.tabs[s.at].web != 0 {
+        go_to(s.tabs[s.at].web, url)
+    } else {
+        draw(mut s)
+        s.tabs[s.at].web = open_page(s.window, url, bar_pixels(s), how_of(s))
+        s.tabs[s.at].mind = new_mind(Web.now())
+        s.tabs[s.at].mind.back_to = take_place(mut s.places, url)
+        s.tabs[s.at].told_url = ""
+        s.tabs[s.at].told_title = ""
+        // Only now: the new page uses the processes of this one.
+        drop_kept(mut s.tabs[s.at])
+    }
+    if s.tabs[s.at].web != 0 {
+        cover(mut s, url)
+    }
+}
+
+/// Puts an empty page of ours under the page of `Web`.
+priv fn cover(mut s: State, url: str) needs { WinHttp, Bridge, Gdi, Player } {
+    unload(mut s.tabs[s.at].loaded)
+    s.tabs[s.at].loaded = load(s.session, COVERED, s.w)
+    s.tabs[s.at].loaded.url = url.clone()
+    s.tabs[s.at].loaded.title = ""
+}
+
+/// Leaves the page of `Web` behind, silent and out of sight.
+priv fn park(mut s: State, title: str) needs { User, Web } {
+    let web = s.tabs[s.at].web
+    if web == 0 {
+        return
+    }
+    leave_full(mut s)
+    drop_kept(mut s.tabs[s.at])
+    let _ = Web.keys_to(s.window)
+    page_mute(web, true)
+    run_in(web, HUSH)
+    sleep_web(mut s.tabs[s.at].mind, web, true)
+    s.tabs[s.at].kept_mind = s.tabs[s.at].mind
+    s.tabs[s.at].kept_told_url = s.tabs[s.at].told_url.clone()
+    s.tabs[s.at].kept_told_title = s.tabs[s.at].told_title.clone()
+    s.tabs[s.at].kept = web
+    s.tabs[s.at].kept_url = s.tabs[s.at].loaded.url.clone()
+    s.tabs[s.at].kept_title = title.clone()
+    s.tabs[s.at].web = 0
+}
+
+/// Shows again the page of `Web` that was left behind, if it is `url`.
+priv fn unpark(mut s: State, url: str, how: u64) -> bool needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    if s.tabs[s.at].web != 0 || s.tabs[s.at].kept == 0 || s.tabs[s.at].kept_url != url {
+        return false
+    }
+    end_coming(mut s.tabs[s.at])
+    step(mut s.tabs[s.at], how)
+    s.tabs[s.at].web = s.tabs[s.at].kept
+    s.tabs[s.at].mind = s.tabs[s.at].kept_mind
+    s.tabs[s.at].told_url = s.tabs[s.at].kept_told_url.clone()
+    s.tabs[s.at].told_title = s.tabs[s.at].kept_told_title.clone()
+    s.tabs[s.at].kept = 0
+    cover(mut s, url)
+    s.tabs[s.at].title = s.tabs[s.at].kept_title.clone()
+    page_mute(s.tabs[s.at].web, s.tabs[s.at].mind.muted)
+    want_icon(s.session, s.window, mut s.tabs[s.at])
+    wake(mut s)
+    true
+}
+
+/// What follows once the current tab has its new page.
+priv fn shown(mut s: State, url: str) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    if s.focus is .Field {
+        s.focus = .None
+    }
+    s.tabs[s.at].scroll = 0
+    s.tabs[s.at].target = 0
+    if s.tabs[s.at].web == 0 {
+        let title = if s.tabs[s.at].loaded.title.is_empty() { url.clone() } else { s.tabs[s.at].loaded.title.clone() }
+        named(mut s, title)
+        remember(mut s, url, title)
+    }
+    want_icon(s.session, s.window, mut s.tabs[s.at])
+    if video_file(url) && !s.tabs[s.at].loaded.videos.is_empty() {
+        toggle(mut s.tabs[s.at].loaded.videos[0], s.hidden)
+    }
+    relayout(mut s)
+    if s.tabs[s.at].web == 0 && url.contains("#") {
+        jump(mut s, url.split("#")[1].clone())
+    }
+    focus_page(s)
+}
+
+/// Shows the pages of our own engine that have arrived. Those that could not
+/// be downloaded go to `Web`, which may do better.
+priv fn take_pages(mut s: State) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    for i in 0..s.tabs.len() {
+        let from = s.tabs[i].coming
+        if from == 0 {
+            continue
+        }
+        let got = Bridge.fetched(from, 0)
+        if got == 0 {
+            continue
+        }
+        let size = got % 4294967296
+        let data: Vec<u8> = []
+        take(from, size, mut data)
+        let status = if size > 4 { little(data, 0) } else { 0 }
+        let url = s.tabs[i].coming_url.clone()
+        end_coming(mut s.tabs[i])
+        // The rest works on the current tab.
+        let here = s.at
+        s.at = i
+        step(mut s.tabs[i], s.tabs[i].coming_how)
+        let title = s.tabs[i].title.clone()
+        if status == 0 || status >= 400 {
+            show_web(mut s, url)
+        }
+        if s.tabs[i].web == 0 || (status > 0 && status < 400) {
+            let source = if status == 0 { said_page("<title>‹No se pudo abrir›</title><body style='background:#0a0a0b;color:#f5f0ec;font:16px \"Segoe UI\";margin:150px auto;width:560px;text-align:center'><h2>‹No se pudo abrir la página›</h2><p>‹Revisa la dirección o tu conexión.›") } else { decoded_from(data, 4) }
+            park(mut s, title)
+            unload(mut s.tabs[i].loaded)
+            s.tabs[i].loaded = load_from(s.session, url, source, status == 0, s.w)
+            if status != 0 && engine_for(s.hidden, url, false) == BY_OURS_LIVE {
+                start_scripts(s.session, mut s.tabs[i].loaded, source, s.w, s.window)
+            }
+        }
+        shown(mut s, url)
+        if here != i {
+            if s.tabs[i].web != 0 {
+                sleep_web(mut s.tabs[i].mind, s.tabs[i].web, true)
+            }
+            s.at = here
+            named(mut s, s.tabs[here].title.clone())
+            s.dirty = true
+        }
+    }
+}
+
+pub fn go(mut s: State, url: str) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    if url.is_empty() {
+        return
+    }
+    if url.starts_with("blood:hacer") || url.starts_with("blood:orden") {
+        own_order(mut s, url)
+        return
+    }
+    // From one page of `Web` to another, `Web` itself keeps the way back.
+    visit(mut s, url, false, if s.tabs[s.at].web == 0 || !for_web(s, url) { FORTH } else { INSIDE })
+}
+
+priv fn go_back(mut s: State) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    end_coming(mut s.tabs[s.at])
+    if s.tabs[s.at].web != 0 && page_back(s.tabs[s.at].web) {
+        return
+    }
+    if !s.tabs[s.at].back.is_empty() {
+        let url = s.tabs[s.at].back[s.tabs[s.at].back.len() - 1].clone()
+        if !unpark(mut s, url, TO_BACK) {
+            visit(mut s, url, false, TO_BACK)
+        }
+    }
+}
+
+priv fn go_ahead(mut s: State) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    end_coming(mut s.tabs[s.at])
+    if s.tabs[s.at].web != 0 && page_ahead(s.tabs[s.at].web) {
+        return
+    }
+    if !s.tabs[s.at].ahead.is_empty() {
+        let url = s.tabs[s.at].ahead[s.tabs[s.at].ahead.len() - 1].clone()
+        if !unpark(mut s, url, TO_AHEAD) {
+            visit(mut s, url, false, TO_AHEAD)
+        }
+    }
+}
+
+/// Stops the page that is loading. Returns whether there was one.
+priv fn stop(mut s: State) -> bool needs { Bridge, Web } {
+    let was = s.tabs[s.at].loading
+    end_coming(mut s.tabs[s.at])
+    if was && s.tabs[s.at].web != 0 {
+        page_stop(s.tabs[s.at].web)
+    }
+    was
+}
+
+priv fn reload(mut s: State) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    if stop(mut s) {
+        return
+    }
+    if s.tabs[s.at].web == 0 || !page_reload(s.tabs[s.at].web) {
+        visit(mut s, s.tabs[s.at].loaded.url.clone(), false, STAY)
+    }
+}
+
+/// Lets the page of `Web` have the keyboard, unless the user is writing.
+priv fn focus_page(s: State) needs { Web } {
+    if s.focus is .None && s.tabs[s.at].web != 0 {
+        page_keys(s.tabs[s.at].web)
+    }
+}
+// ---- Drawing ----
+
+priv fn draw_scroll(s: State) needs { Gdi } {
+    let view = view_height(s)
+    if s.tabs[s.at].layout.height > view {
+        let size = std.num.max(view * view / s.tabs[s.at].layout.height, 30)
+        let y = bar_height(s) + (view - size) * s.tabs[s.at].scroll / (s.tabs[s.at].layout.height - view)
+        pill(s.dc, 0xFF8A8582, s.w - 9, y + 2, 6, size - 4, 3)
+    }
+}
+
+priv fn present(s: State, x: i64, y: i64, w: i64, h: i64) needs { Gdi, User } {
+    let target = User.get_dc(s.window)
+    let x0 = x * s.dpi / 96
+    let y0 = y * s.dpi / 96
+    let x1 = std.num.min((x + w) * s.dpi / 96 + 1, s.wide)
+    let y1 = std.num.min((y + h) * s.dpi / 96 + 1, s.tall)
+    // Copy real pixels, without the scale.
+    let state = Gdi.save(s.dc)
+    let _ = Gdi.map_mode(s.dc, 1)
+    let _ = Gdi.copy(target, point(x0), point(y0), point(x1 - x0), point(y1 - y0), s.dc, point(x0), point(y0), 0x00CC0020)
+    let _ = Gdi.restore(s.dc, state)
+    let _ = User.release_dc(s.window, target)
+}
+
+priv fn draw_page(s: State) needs { Gdi } {
+    paint(s.dc, s.tabs[s.at].loaded, s.tabs[s.at].layout, 0, s.w, view_height(s), s.tabs[s.at].scroll, bar_height(s))
+    if s.focus is .Field {
+        for f in s.tabs[s.at].layout.fields {
+            if f.node == s.field {
+                let y = f.y - s.tabs[s.at].scroll + bar_height(s)
+                ring(s.dc, ACCENT, f.x, y, f.w, f.h, if s.tabs[s.at].loaded.url == HOME { 12 } else if s.tabs[s.at].loaded.url.starts_with("blood:") { 8 } else { 4 }, 2)
+            }
+        }
+    }
+    draw_scroll(s)
+}
+
+/// Draws the page after it moved: what still shows is moved, and only what
+/// comes in is drawn.
+priv fn draw_moved(mut s: State, playing: bool) needs { Gdi, User } {
+    let by = s.tabs[s.at].scroll - s.drawn
+    let view = view_height(s)
+    let far = if by < 0 { 0 - by } else { by }
+    if playing || s.focus is .Field || far % stride(s.dpi) != 0 || far * 2 > view {
+        draw_page(s)
+    } else if by != 0 {
+        let top = (bar_height(s) * s.dpi + 95) / 96
+        let d = far * s.dpi / 96
+        let state = Gdi.save(s.dc)
+        let _ = Gdi.map_mode(s.dc, 1)
+        let from = if by > 0 { top + d } else { top }
+        let to = if by > 0 { top } else { top + d }
+        let _ = Gdi.copy(s.dc, 0, point(to), point(s.wide), point(s.tall - top - d), s.dc, 0, point(from), 0x00CC0020)
+        let _ = Gdi.restore(s.dc, state)
+        // Two more lines, for the rounding of the edges.
+        let strip = far + 2
+        let skip = if by > 0 { view - strip } else { 0 }
+        let scroll = s.tabs[s.at].scroll
+        paint(s.dc, s.tabs[s.at].loaded, s.tabs[s.at].layout, 0, s.w, strip, scroll + skip, bar_height(s) + skip)
+        paint(s.dc, s.tabs[s.at].loaded, s.tabs[s.at].layout, s.w - 12, s.w, view, scroll, bar_height(s))
+        draw_scroll(s)
+    }
+    s.drawn = s.tabs[s.at].scroll
+    s.moved = false
+}
+
+priv fn draw(mut s: State) needs { Gdi, User } {
+    place_chips(mut s)
+    draw_page(s)
+    s.drawn = s.tabs[s.at].scroll
+    draw_bar(s)
+    present(s, 0, 0, s.w, s.h)
+    s.dirty = false
+    s.bar = false
+    s.moved = false
+}
+
+/// Follows the size of the window.
+priv fn fit(mut s: State) needs { Gdi, User, Web, page.Fonts } {
+    let r: Vec<i32> = [0, 0, 0, 0]
+    let _ = User.client(s.window, mut r.items.slice_mut(0, 4))
+    let bar = bar_height(s)
+    let w = r[2].to_i64()
+    let h = r[3].to_i64()
+    let dpi = screen_dpi(s.window)
+    // A minimized window has no size.
+    let seen = w >= 50 && h >= 90
+    if s.tabs[s.at].web != 0 {
+        sleep_web(mut s.tabs[s.at].mind, s.tabs[s.at].web, !seen)
+    }
+    if seen && s.wide > 0 && bar != s.bar_was && !s.full {
+        // The bookmarks came or went.
+        s.bar_was = bar
+        if s.tabs[s.at].web != 0 {
+            fit_page(s.tabs[s.at].web, bar_pixels(s))
+        }
+        relayout(mut s)
+    }
+    if !seen || (w == s.wide && h == s.tall && dpi == s.dpi) {
+        return
+    }
+    hide_list(mut s)
+    let made = canvas(w, h)
+    if made == 0 {
+        return
+    }
+    let _ = Gdi.select(s.dc, made)
+    if s.bitmap != 0 {
+        let _ = Gdi.delete(s.bitmap)
+    }
+    s.bitmap = made
+    s.wide = w
+    s.tall = h
+    s.dpi = dpi
+    s.w = (w * 96 + dpi - 1) / dpi
+    s.h = (h * 96 + dpi - 1) / dpi
+    magnify(s.dc, dpi)
+    if s.tabs[s.at].web != 0 {
+        fit_page(s.tabs[s.at].web, bar_pixels(s))
+    }
+    relayout(mut s)
+}
+
+// ---- Mouse ----
+
+priv fn within(x: i64, y: i64, left: i64, top: i64, w: i64, h: i64) -> bool {
+    x >= left && x < left + w && y >= top && y < top + h
+}
+
+/// The link at a point of the page, or 0.
+priv fn link_at(s: State, x: i64, y: i64) -> u64 {
+    let found: u64 = 0
+    for i in s.tabs[s.at].layout.items {
+        if i.link == 0 || x < i.clip.x0 || x > i.clip.x1 || y < i.clip.y0 || y > i.clip.y1 {
+            continue
+        }
+        let top = if i.paint is .Text { i.y - i.h } else { i.y }
+        let tall = if i.paint is .Text { i.h * 13 / 10 } else { i.h }
+        if within(x, y, i.x, top, i.w, tall) {
+            found = i.link
+        }
+    }
+    found
+}
+
+/// The place of video `k` on the page.
+priv fn video_box(s: State, k: u64) -> page.Spot {
+    for i in s.tabs[s.at].layout.items {
+        if i.paint is .Image && i.node == s.tabs[s.at].loaded.videos[k].node {
+            return page.Spot { node: i.node, x: i.x, y: i.y, w: i.w, h: i.h }
+        }
+    }
+    page.Spot { node: 0, x: 0, y: 0, w: 0, h: 0 }
+}
+
+priv fn click_video(mut s: State, x: i64, y: i64) -> bool needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    for k in 0..s.tabs[s.at].loaded.videos.len() {
+        let b = video_box(s, k)
+        if !within(x, y, b.x, b.y, b.w, b.h) {
+            continue
+        }
+        s.dirty = true
+        if s.tabs[s.at].loaded.videos[k].outside {
+            go(mut s, s.tabs[s.at].loaded.videos[k].url.clone())
+            return true
+        }
+        // Videos of the internet are opened by Chromium, which keeps them shut
+        // in; our own player is left for when it is missing.
+        let source = s.tabs[s.at].loaded.videos[k].url.clone()
+        let here = s.tabs[s.at].loaded.url.clone()
+        if web_page(here) && !video_file(here) {
+            if video_file(source) {
+                go(mut s, source)
+            } else {
+                visit(mut s, here, true, FORTH)
+            }
+            return true
+        }
+        let handle = s.tabs[s.at].loaded.videos[k].handle
+        if handle != 0 && y >= b.y + b.h - CONTROLS {
+            let bar = seek_bar(b.w)
+            let at = x - b.x
+            if at >= b.w - 40 {
+                let muted = !s.tabs[s.at].loaded.videos[k].muted
+                s.tabs[s.at].loaded.videos[k].muted = muted
+                Player.command(handle, MUTE, if muted || s.hidden { 1 } else { 0 })
+                return true
+            }
+            if at >= bar.x0 && at < bar.x1 {
+                Player.command(handle, SEEK, s.tabs[s.at].loaded.videos[k].length * (at - bar.x0) / (bar.x1 - bar.x0))
+                return true
+            }
+        }
+        toggle(mut s.tabs[s.at].loaded.videos[k], s.hidden)
+        return true
+    }
+    false
+}
+
+/// Moves the page so that the middle of its scroll bar is at `y`.
+priv fn drag_scroll(mut s: State, y: i64) {
+    let view = view_height(s)
+    let whole = s.tabs[s.at].layout.height
+    let size = std.num.max(view * view / std.num.max(whole, 1), 30)
+    move_to(mut s, (y - bar_height(s) - size / 2) * (whole - view) / std.num.max(view - size, 1))
+}
+
+priv fn click(mut s: State, x: i64, y: i64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    s.dirty = true
+    if y < bar_height(s) {
+        if s.tabs[s.at].web != 0 {
+            let _ = Web.keys_to(s.window)
+        }
+        click_bar(mut s, bar_part(s, x, y))
+        focus_page(s)
+        return
+    }
+    if s.tabs[s.at].web == 0 && x >= s.w - 14 && s.tabs[s.at].layout.height > view_height(s) {
+        s.grab = true
+        drag_scroll(mut s, y)
+        return
+    }
+    s.focus = .None
+    let py = y - bar_height(s) + s.tabs[s.at].scroll
+    if click_video(mut s, x, py) {
+        return
+    }
+    // The scripts get it first, and do what it means if none stops it.
+    let live = s.tabs[s.at].loaded.live
+    let told = live != 0 && Bridge.live_click(live, node_at(s.tabs[s.at].layout, x, py), x, y - bar_height(s)) == 1
+    for f in s.tabs[s.at].layout.fields {
+        if within(x, py, f.x, f.y, f.w, f.h) {
+            let name = s.tabs[s.at].loaded.page.doc.name_of(f.node)
+            let kind = page.lower(s.tabs[s.at].loaded.page.doc.attr(f.node, "type") ?? "")
+            if name == "summary" {
+                if link_at(s, x, py) != 0 { continue }
+                // With scripts it is theirs to do.
+                if live == 0 {
+                    open_details(s.session, mut s.tabs[s.at].loaded, f.node, s.w)
+                    relayout(mut s)
+                }
+                return
+            }
+            if told && (name == "button" || kind == "submit" || kind == "image") {
+                return
+            }
+            if name == "button" || kind == "submit" || kind == "image" {
+                go(mut s, form_url(s.tabs[s.at].loaded, f.node))
+                return
+            }
+            if name != "select" && kind != "checkbox" && kind != "radio" && kind != "button" {
+                s.focus = .Field
+                s.field = f.node
+                s.all = false
+                edit(mut s, s.tabs[s.at].loaded.page.doc.attr(f.node, "value") ?? "")
+            }
+            return
+        }
+    }
+    let link = link_at(s, x, py)
+    if link != 0 {
+        let href = s.tabs[s.at].loaded.page.doc.attr(link, "href") ?? ""
+        let href_text: str = href.trim().clone()
+        if href_text.starts_with("#") {
+            jump(mut s, href_text[1..href_text.len()].clone())
+        } else if !told {
+            go(mut s, unwrap_redirect(resolve(s.tabs[s.at].loaded.url, href_text)))
+        }
+    }
+}
+
+/// Starts Chromium when a page of `Web` is about to be opened: the mouse is on
+/// its link, or where an address is written. If none is, it ends by itself.
+priv fn expect_web(s: State) needs { Web } {
+    if s.tabs[s.at].web == 0 {
+        early_page(s.window, bar_pixels(s), how_of(s))
+    }
+}
+
+priv fn hover(mut s: State, x: i64, y: i64) needs { WinHttp, Bridge, User, Web } {
+    if s.drag {
+        drag_tab(mut s, x)
+        return
+    }
+    if s.grab {
+        if User.key(1) < 0 {
+            drag_scroll(mut s, y)
+            return
+        }
+        s.grab = false
+    }
+    let shape = s.arrow
+    let py = y - bar_height(s) + s.tabs[s.at].scroll
+    let part = if y < bar_height(s) { bar_part(s, x, y) } else { NOTHING }
+    if part != s.over {
+        if part != NOTHING {
+            User.watch(s.window)
+        }
+        s.over = part
+        s.bar = true
+    }
+    if y < bar_height(s) {
+        if part == ADDRESS {
+            shape = s.beam
+            expect_web(s)
+        }
+    } else if link_at(s, x, py) != 0 {
+        shape = s.hand
+        let href = s.tabs[s.at].loaded.page.doc.attr(link_at(s, x, py), "href") ?? ""
+        if for_web(s, unwrap_redirect(resolve(s.tabs[s.at].loaded.url, href.trim()))) {
+            expect_web(s)
+        }
+    } else {
+        for f in s.tabs[s.at].layout.fields {
+            if within(x, py, f.x, f.y, f.w, f.h) {
+                shape = if s.tabs[s.at].loaded.page.doc.name_of(f.node) == "input" { s.beam } else { s.hand }
+                if s.tabs[s.at].loaded.url == HOME {
+                    expect_web(s)
+                }
+            }
+        }
+        for k in 0..s.tabs[s.at].loaded.videos.len() {
+            let b = video_box(s, k)
+            if within(x, py, b.x, b.y, b.w, b.h) {
+                shape = s.hand
+            }
+        }
+    }
+    let _ = User.set_cursor(shape)
+}
+
+// ---- Forms and keys ----
+
+/// The address a GET form opens when sent from `node`, or "".
+pub fn form_url(l: Loaded, node: u64) -> str {
+    let form = node
+    while form != dom.NONE && l.page.doc.name_of(form) != "form" {
+        form = l.page.doc.nodes[form].parent
+    }
+    if form == dom.NONE {
+        return ""
+    }
+    let method = page.lower(l.page.doc.attr(form, "method") ?? "get")
+    // DuckDuckGo's page form also accepts GET.
+    if method == "post" && !l.url.contains("duckduckgo.com") {
+        return ""
+    }
+    let action = l.page.doc.attr(form, "action") ?? ""
+    let target = if action.is_empty() { l.url.clone() } else { resolve(l.url, action) }
+    if target.is_empty() {
+        return ""
+    }
+    let url = target.split("#")[0].split("?")[0].clone()
+    let first = true
+    for input in l.page.doc.query_all(form, "input") {
+        let name = l.page.doc.attr(input, "name") ?? ""
+        let kind = page.lower(l.page.doc.attr(input, "type") ?? "text")
+        if name.is_empty() || ((kind == "submit" || kind == "button" || kind == "image" || kind == "file") && input != node) {
+            continue
+        }
+        if (kind == "checkbox" || kind == "radio") && l.page.doc.attr(input, "checked") is .None {
+            continue
+        }
+        let value = l.page.doc.attr(input, "value") ?? ""
+        url.push(if first { "?" } else { "&" })
+        url.push("${encode_query(name)}=${encode_query(value)}")
+        first = false
+    }
+    url
+}
+
+/// Without its last character.
+pub fn shorter(text: str) -> str {
+    let end = text.len()
+    while end > 0 {
+        end -= 1
+        // Bytes 128 to 191 continue a character.
+        if text.byte(end) < 128 || text.byte(end) >= 192 {
+            break
+        }
+    }
+    text[0..end].clone()
+}
+
+priv fn narrow(units: Vec<u16>) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < units.len() && units[i] != 0 {
+        let c = units[i].to_u32()
+        if c >= 0xD800 && c < 0xDC00 && i + 1 < units.len() {
+            c = 0x10000 + (c - 0xD800) * 1024 + units[i + 1].to_u32() % 1024
+            i += 1
+        }
+        if c < 128 {
+            out.push_byte(c.to_u8())
+        } else if c < 2048 {
+            out.push_byte((192 + c / 64).to_u8())
+            out.push_byte((128 + c % 64).to_u8())
+        } else if c < 65536 {
+            out.push_byte((224 + c / 4096).to_u8())
+            out.push_byte((128 + c / 64 % 64).to_u8())
+            out.push_byte((128 + c % 64).to_u8())
+        } else {
+            out.push_byte((240 + c / 262144).to_u8())
+            out.push_byte((128 + c / 4096 % 64).to_u8())
+            out.push_byte((128 + c / 64 % 64).to_u8())
+            out.push_byte((128 + c % 64).to_u8())
+        }
+        i += 1
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+priv fn pasted(window: u64) -> str needs { User } {
+    let out: Vec<u16> = []
+    for _ in 0..4096u64 {
+        out.push(0)
+    }
+    if User.open_clipboard(window) == 0 {
+        return ""
+    }
+    let memory = User.clipboard(13)
+    if memory != 0 {
+        let source = User.lock(memory)
+        if source != 0 {
+            let _ = User.read_text(mut out.items.slice_mut(0, 4096), source, 4096)
+            let _ = User.unlock(memory)
+        }
+    }
+    let _ = User.close_clipboard()
+    narrow(out).replace("\r", " ").replace("\n", " ")
+}
+
+/// Starts editing `text`.
+priv fn edit(mut s: State, text: str) {
+    s.text = text.clone()
+    s.caret = text.len()
+    s.hint = ""
+}
+
+priv fn write(mut s: State, text: str) needs { Bridge, page.Fonts } {
+    if s.all {
+        edit(mut s, "")
+        s.all = false
+    }
+    let before: str = s.text[0..s.caret].clone()
+    let after: str = s.text[s.caret..s.text.len()].clone()
+    s.text = "$before$text$after"
+    s.caret += text.len()
+    edited(mut s)
+}
+
+/// Puts the edited text into its field.
+priv fn edited(mut s: State) needs { Bridge, page.Fonts } {
+    s.hint = ""
+    s.dirty = true
+    if s.focus is .Field {
+        s.tabs[s.at].loaded.page.doc.set_attr(s.field, "value", s.text.clone())
+        if s.tabs[s.at].loaded.live != 0 {
+            let _ = Bridge.live_input(s.tabs[s.at].loaded.live, s.field, std.bytes.of_str(s.text), s.text.len(), 0)
+        }
+        relayout(mut s)
+    }
+}
+
+/// How the address being typed would go on, from the pages visited.
+priv fn suggest(mut s: State) needs { User } {
+    if s.focus is .Address && s.caret == s.text.len() {
+        let bytes: Vec<u8> = []
+        room(mut bytes, 512)
+        let n = User.complete(if s.hidden { 1 } else { 0 }, std.bytes.of_str(s.text), s.text.len(), mut bytes.items.slice_mut(0, 512), 512)
+        s.hint = text_of(bytes, n)
+    }
+}
+
+/// The start of the character before byte `at`, or of the one after it.
+pub fn next_caret(text: str, at: u64, forward: bool) -> u64 {
+    if !forward {
+        return shorter(text[0..at].clone()).len()
+    }
+    let to = at
+    while to < text.len() {
+        to += 1
+        // Bytes 128 to 191 continue a character.
+        if to == text.len() || text.byte(to) < 128 || text.byte(to) >= 192 {
+            break
+        }
+    }
+    to
+}
+
+/// Takes out the text between two places.
+priv fn erase(mut s: State, start: u64, end: u64) needs { Bridge, page.Fonts } {
+    let before: str = s.text[0..start].clone()
+    let after: str = s.text[end..s.text.len()].clone()
+    s.text = "$before$after"
+    s.caret = start
+    edited(mut s)
+}
+
+priv fn list_typed(mut s: State) needs { Gdi, User } {
+    if s.focus is .Address {
+        list_lines(mut s)
+    }
+}
+
+priv fn typed(mut s: State, unit: u64) needs { Bridge, Gdi, User, page.Fonts } {
+    if s.focus is .None {
+        if s.tabs[s.at].loaded.url != HOME || (unit < 33 && unit != 22) {
+            return
+        }
+        // On the first page, what is typed goes to the address.
+        s.focus = .Address
+        edit(mut s, "")
+    }
+    if unit == 1 {
+        s.all = true
+        s.dirty = true
+    } else if unit == 3 || unit == 24 {
+        if s.all && !s.text.is_empty() {
+            User.copy(s.window, std.bytes.of_str(s.text), s.text.len())
+            if unit == 24 {
+                s.all = false
+                erase(mut s, 0, s.text.len())
+            }
+        }
+    } else if unit == 22 {
+        write(mut s, pasted(s.window))
+        list_typed(mut s)
+    } else if unit == 8 {
+        if s.all {
+            s.all = false
+            erase(mut s, 0, s.text.len())
+        } else if !s.hint.is_empty() {
+            // What was suggested goes first.
+            s.hint = ""
+            s.dirty = true
+        } else {
+            erase(mut s, next_caret(s.text, s.caret, false), s.caret)
+        }
+        list_typed(mut s)
+    } else if unit >= 32 && unit != 127 && (unit < 0xD800 || unit >= 0xE000) {
+        write(mut s, narrow([unit.to_u16()]))
+        suggest(mut s)
+        list_typed(mut s)
+    }
+}
+
+/// Keys that move inside the address. Returns whether it was one of them.
+priv fn moved_caret(mut s: State, key: u64) -> bool needs { Bridge, page.Fonts } {
+    if !(s.focus is .Address) || (key != 35 && key != 36 && key != 37 && key != 39 && key != 46) {
+        return false
+    }
+    s.dirty = true
+    if key == 46 {
+        let end = if s.all { s.text.len() } else { next_caret(s.text, s.caret, true) }
+        erase(mut s, if s.all { 0 } else { s.caret }, end)
+        s.all = false
+        return true
+    }
+    if (key == 35 || key == 39) && !s.hint.is_empty() {
+        s.text.push(s.hint)
+        s.caret = s.text.len()
+    } else if key == 36 || (key == 37 && s.all) {
+        s.caret = 0
+    } else if key == 35 || (key == 39 && s.all) {
+        s.caret = s.text.len()
+    } else {
+        s.caret = next_caret(s.text, s.caret, key == 39)
+    }
+    s.hint = ""
+    s.all = false
+    true
+}
+priv fn pressed(mut s: State, key: u64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let ctrl = User.key(17) < 0
+    let alt = User.key(18) < 0
+    let view = view_height(s)
+    if key == 13 {
+        if s.focus is .Address {
+            if s.line > 0 && s.line < s.lines.len() {
+                go(mut s, s.lines[s.line].url.clone())
+            } else {
+                go(mut s, meant(s, "${s.text}${s.hint}"))
+            }
+        } else if s.focus is .Field {
+            let live = s.tabs[s.at].loaded.live
+            if live == 0 || Bridge.live_input(live, s.field, std.bytes.of_str(s.text), s.text.len(), 1) == 0 {
+                go(mut s, form_url(s.tabs[s.at].loaded, s.field))
+            }
+        }
+    } else if s.focus is .Address && s.listing && (key == 38 || key == 40) {
+        move_line(mut s, key == 40)
+    } else if key == 27 && s.focus is .Address && s.listing {
+        edit(mut s, s.wrote.clone())
+        hide_list(mut s)
+        s.dirty = true
+    } else if key == 27 {
+        if s.focus is .None {
+            let _ = stop(mut s)
+        }
+        s.focus = .None
+        s.hint = ""
+        s.dirty = true
+        focus_page(s)
+    } else if key == 116 || (ctrl && !alt && key == 82) {
+        reload(mut s)
+    } else if alt && key == 37 {
+        go_back(mut s)
+    } else if alt && key == 39 {
+        go_ahead(mut s)
+    } else if moved_caret(mut s, key) {
+        return
+    } else if s.focus is .None && s.tabs[s.at].web == 0 {
+        if key == 32 {
+            for k in 0..s.tabs[s.at].loaded.videos.len() {
+                if s.tabs[s.at].loaded.videos[k].handle != 0 {
+                    toggle(mut s.tabs[s.at].loaded.videos[k], s.hidden)
+                    s.dirty = true
+                    return
+                }
+            }
+        }
+        if key == 32 || key == 34 { aim_at(mut s, s.tabs[s.at].target + view * 9 / 10) }
+        if key == 33 { aim_at(mut s, s.tabs[s.at].target - view * 9 / 10) }
+        if key == 40 { aim_at(mut s, s.tabs[s.at].target + 60) }
+        if key == 38 { aim_at(mut s, s.tabs[s.at].target - 60) }
+        if key == 36 { aim_at(mut s, 0) }
+        if key == 35 { aim_at(mut s, s.tabs[s.at].layout.height) }
+    }
+}
+
+// ---- The loop ----
+
+/// Signed low or high half of a packed pair.
+priv fn half(v: u64, high: bool) -> i64 {
+    let n = (if high { v / 65536 % 65536 } else { v % 65536 }).to_i64()
+    if n >= 32768 { n - 65536 } else { n }
+}
+
+/// Handles one message. Returns whether Windows should not see it.
+priv fn handle(mut s: State, message: Vec<u64>) -> bool needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts, std.sys.Fs } {
+    let what = (message[1] % 4294967296).to_u32()
+    let a = message[2]
+    let b = message[3]
+    if what == 0x000F {
+        let _ = User.validate(s.window, 0)
+        present(s, 0, 0, s.w, s.h)
+        return true
+    }
+    if what == 0x0201 || what == 0x0203 {
+        click(mut s, half(b, false) * 96 / s.dpi, half(b, true) * 96 / s.dpi)
+        return true
+    }
+    if what == 0x0202 && s.drag {
+        s.drag = false
+        User.hold(s.window, 0)
+        s.bar = true
+        return true
+    }
+    if what == 0x0205 {
+        right_click(mut s, half(b, false) * 96 / s.dpi, half(b, true) * 96 / s.dpi)
+        return true
+    }
+    if what == 0x0200 {
+        // Without the left button nothing is being dragged.
+        if a % 2 == 0 {
+            s.drag = false
+        }
+        hover(mut s, half(b, false) * 96 / s.dpi, half(b, true) * 96 / s.dpi)
+        return true
+    }
+    if what == 0x020A {
+        aim_at(mut s, s.tabs[s.at].target - half(a, true))
+        return true
+    }
+    // The middle button closes tabs and opens links in new ones.
+    if what == 0x0207 {
+        middle_click(mut s, half(b, false) * 96 / s.dpi, half(b, true) * 96 / s.dpi)
+        return true
+    }
+    if what == 0x02A3 {
+        s.over = NOTHING
+        s.bar = true
+        return true
+    }
+    if what == COMMAND {
+        obey(mut s, a)
+        return true
+    }
+    // The side buttons of a mouse.
+    if what == 0x020B {
+        if half(a, true) == 1 { go_back(mut s) } else { go_ahead(mut s) }
+        return true
+    }
+    if what == 0x0100 || what == 0x0104 {
+        let command = User.shortcut(a.to_u32(), 0)
+        if command != 0 {
+            obey(mut s, command.to_u64())
+            return true
+        }
+        pressed(mut s, a)
+        return false
+    }
+    if what == 0x0102 {
+        typed(mut s, a)
+        return true
+    }
+    if what == PHOTO && s.hidden {
+        draw(mut s)
+        if s.listing {
+            // Nobody sees its window in the checks.
+            let state = Gdi.save(s.dc)
+            let listed = Gdi.save(s.list_dc)
+            let _ = Gdi.map_mode(s.dc, 1)
+            let _ = Gdi.map_mode(s.list_dc, 1)
+            let _ = Gdi.copy(s.dc, point(address_x(s) * s.dpi / 96), point((BAR + 1) * s.dpi / 96), point(s.list_w), point(LINE * s.dpi / 96 * s.lines.len().to_i64()), s.list_dc, 0, 0, 0x00CC0020)
+            let _ = Gdi.restore(s.list_dc, listed)
+            let _ = Gdi.restore(s.dc, state)
+        }
+        let data = bmp(s.bitmap, s.wide, s.tall)
+        try {
+            std.sys.Fs.write(s.photo, data)?
+        } catch {
+            std.sys.IoError { .. } => {},
+        }
+        return true
+    }
+    false
+}
+
+/// Moves the videos forward and shows their new frames.
+priv fn play(mut s: State) -> bool needs { Gdi, User, Player, Web, page.Fonts } {
+    let playing = false
+    for k in 0..s.tabs[s.at].loaded.videos.len() {
+        if s.tabs[s.at].loaded.videos[k].handle == 0 {
+            continue
+        }
+        playing = true
+        if !s.tabs[s.at].loaded.videos[k].sized {
+            let m = natural(s.tabs[s.at].loaded.videos[k])
+            if m.w > 0 && m.h > 0 {
+                s.tabs[s.at].loaded.videos[k].sized = true
+                for i in 0..s.tabs[s.at].loaded.page.media.len() {
+                    if s.tabs[s.at].loaded.page.media[i].node == m.node {
+                        s.tabs[s.at].loaded.page.media[i] = m
+                    }
+                }
+                relayout(mut s)
+            }
+        }
+        let b = video_box(s, k)
+        if advance(mut s.tabs[s.at].loaded.videos[k], b.w, b.h, s.dpi) {
+            let y = b.y - s.tabs[s.at].scroll + bar_height(s)
+            if y >= bar_height(s) && y + b.h <= s.h && !s.dirty {
+                // Only the video changed.
+                draw_video(s.dc, s.tabs[s.at].loaded.videos[k], b.x, y, b.w, b.h, false)
+                present(s, b.x, y, b.w, b.h)
+            } else if y < s.h && y + b.h > bar_height(s) {
+                s.dirty = true
+            }
+        }
+    }
+    playing
+}
+
+/// Whether a page opened another that is still there.
+priv fn opened_some(s: State, web: u64) -> bool {
+    for t in s.tabs {
+        if t.opener == web {
+            return true
+        }
+    }
+    false
+}
+
+/// Opens what another start of the program sent to this one.
+priv fn take_sent(mut s: State) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let bytes: Vec<u8> = []
+    loop {
+        if bytes.is_empty() {
+            room(mut bytes, 4096)
+        }
+        let n = User.sent(mut bytes.items.slice_mut(0, 4096), 4096)
+        if n == 0 {
+            break
+        }
+        new_tab(mut s, meant(s, text_of(bytes, n)), false)
+    }
+}
+
+/// What was open the last time, from `keep_session`: the tabs closed go to
+/// `closed`, those open too unless they are opened again. Returns these.
+priv fn last_session(mut s: State, again: bool) -> Vec<Tab> needs { WinHttp, Bridge, User } {
+    let bytes: Vec<u8> = []
+    room(mut bytes, 262144)
+    let n = User.read_session(if s.hidden { 1 } else { 0 }, mut bytes.items.slice_mut(0, 262144), 262144)
+    let out: Vec<Tab> = []
+    for line in text_of(bytes, n).split("\n") {
+        if web_page(line) {
+            s.closed.push(line.clone())
+        } else if line.starts_with("+") || line.starts_with("!") {
+            let rest: str = line[1..line.len()].clone()
+            let parts = rest.split("\t")
+            let pinned = line.starts_with("!")
+            if !web_page(parts[0]) {
+                continue
+            }
+            if !pinned && !again {
+                s.closed.push(parts[0].clone())
+                continue
+            }
+            // It is loaded once it is looked at.
+            let t = empty_tab(s.session)
+            t.loaded.url = parts[0].clone()
+            t.title = if parts.len() > 1 { parts[1].clone() } else { parts[0].clone() }
+            t.pinned = pinned
+            t.dropped = true
+            out.push(move t)
+        }
+    }
+    out
+}
+
+/// Saves the open tabs and the last closed, so that Ctrl+Shift+T brings them
+/// back also after closing the window.
+priv fn keep_session(mut s: State) needs { User } {
+    let text = ""
+    let from: u64 = if s.closed.len() > 25 { s.closed.len() - 25 } else { 0 }
+    for i in from..s.closed.len() {
+        text.push(s.closed[i])
+        text.push("\n")
+    }
+    for t in s.tabs {
+        if web_page(t.loaded.url) {
+            text.push(if t.pinned { "!" } else { "+" })
+            text.push("${t.loaded.url}\t${t.title.replace("\t", " ").replace("\n", " ")}\n")
+        }
+    }
+    if text != s.saved {
+        s.saved = text.clone()
+        User.write_session(if s.hidden { 1 } else { 0 }, std.bytes.of_str(text), text.len())
+    }
+}
+
+/// Shows the window until it is closed.
+pub fn run(url: str, mode: u32, photo: str) -> u8 needs { WinHttp, Bridge, Gdi, User, Player, Web, Memory, page.Fonts, std.sys.Fs } {
+    User.mode(mode)
+    let hidden = mode == HIDDEN
+    let window = open_window(hidden)
+    if window == 0 {
+        return 1
+    }
+    let session = open_session()
+    let marks: Vec<str> = []
+    let marks_ok = read_marks(hidden, mut marks)
+    let s = State {
+        session: session, window: window, hidden: hidden, photo: photo.clone(), w: 0, h: 0, wide: 0, tall: 0, dpi: 96, bitmap: 0, dc: Gdi.create_dc(0),
+        tabs: [empty_tab(session)], at: 0, closed: [], marks: marks, over: NOTHING, frame: 0, can_go_ahead: false, full: false, bar: false,
+        moved: false, pace: 16000, laid: 0, drawn: 0, grab: false, focus: .None, text: "", caret: 0, hint: "", all: false, field: 0, dirty: true, marks_ok: marks_ok, saved: "", visits: 0, crashes: 0,
+        private: mode == PRIVATE, shelf: false, house: false, search: "", search_name: "", chips: [], shelved: 0, icons: [], loads: 0, offered: [], drag: false, after: 0, bar_was: 0,
+        lines: [], listing: false, line: 0, line_over: MOST_LINES, wrote: "", list_dc: 0, list_bitmap: 0, list_w: 0, list_dpi: 0,
+        tops: no_tops(), places: [], arrow: User.cursor(0, 32512), hand: User.cursor(0, 32649), beam: User.cursor(0, 32513),
+    }
+    let _ = User.set_cursor(s.arrow)
+    take_settings(mut s)
+    fit(mut s)
+    named(mut s, "Nueva pestaña")
+    if mode == 0 || mode == HIDDEN {
+        let old = last_session(mut s, setting("inicio") == "seguir")
+        let open = false
+        for t in old {
+            if !t.pinned { open = true }
+        }
+        while !old.is_empty() {
+            let t = old.remove(old.len() - 1) ?? empty_tab(session)
+            let _ = try s.tabs.insert(0, move t)
+            s.at += 1
+        }
+        // The first page is only in the way if there are tabs to go on with.
+        if open && url == HOME {
+            let last = s.at
+            show_tab(mut s, last - 1)
+            close_tab(mut s, last)
+        }
+    }
+    if url != HOME {
+        go(mut s, url)
+    }
+    let limits = if hidden { Limits { patience: 4, discard: 12, video: 24 } } else { Limits { patience: 10, discard: 600, video: 1800 } }
+    let message: Vec<u64> = [0, 0, 0, 0, 0, 0]
+    while User.alive(window) != 0 {
+        while User.peek(mut message.items.slice_mut(0, 6), 0, 0, 0, 1) != 0 {
+            if message[0] != window || !handle(mut s, message) {
+                let _ = User.translate(message)
+                let _ = User.dispatch(message)
+            }
+        }
+        if User.alive(window) == 0 {
+            break
+        }
+        fit(mut s)
+        take_pages(mut s)
+        // The tree and then an address: what comes later wakes the window again.
+        let _ = follow_live(mut s) && follow_live(mut s)
+        follow_web(mut s)
+        if User.alive(window) == 0 {
+            break
+        }
+        take_sent(mut s)
+        let playing = play(mut s)
+        let gliding = glide(mut s)
+        take_icons(mut s)
+        let frame = User.frame_state(window, point(tabs_end(s) * s.dpi / 96))
+        if frame != s.frame {
+            s.frame = frame
+            s.bar = true
+        }
+        if s.listing && !(s.focus is .Address) {
+            hide_list(mut s)
+        }
+        if s.bar {
+            keep_session(mut s)
+            if !s.dirty { place_chips(mut s) }
+        }
+        if s.moved && !s.dirty {
+            draw_moved(mut s, playing)
+            present(s, 0, bar_height(s), s.w, view_height(s))
+        }
+        if s.dirty {
+            draw(mut s)
+        } else if s.bar && !s.full {
+            draw_bar(s)
+            present(s, 0, 0, s.w, bar_height(s))
+            s.bar = false
+        }
+        // Each picture that arrives wakes the window with a message.
+        if !s.tabs[s.at].loaded.wanted.is_empty() && more_pictures(s.session, mut s.tabs[s.at].loaded, s.window) {
+            s.dirty = true
+        }
+        // Many arrive together: the page is laid out for all of them, and not in
+        // the middle of a movement unless it goes on for long.
+        let unlaid = s.tabs[s.at].loaded.reshaped
+        if unlaid {
+            let since = User.now() - s.laid
+            let done = s.tabs[s.at].loaded.fetch == 0 && !gliding
+            if done || since > (if gliding { 700u64 } else { 150u64 }) {
+                s.tabs[s.at].loaded.reshaped = false
+                relayout(mut s)
+                s.laid = User.now()
+                unlaid = false
+            }
+        }
+        if s.dirty {
+            draw(mut s)
+        }
+        // Pages out of sight are stopped after a while, and later closed.
+        let resting = false
+        let later = false
+        for i in 0..s.tabs.len() {
+            if s.tabs[i].kept != 0 {
+                let state = rest_web(mut s.tabs[i].kept_mind, s.tabs[i].kept, limits)
+                if state == WAITS {
+                    resting = true
+                } else if state != HAS_TO_STAY {
+                    drop_kept(mut s.tabs[i])
+                }
+            }
+            // A page that waits for the one it opened goes on.
+            if s.tabs[i].web == 0 || opened_some(s, s.tabs[i].web) {
+                continue
+            }
+            let state = rest_web(mut s.tabs[i].mind, s.tabs[i].web, limits)
+            if state == WAITS {
+                resting = true
+            } else if state == RESTS {
+                later = true
+            } else if state == TO_CLOSE && i != s.at {
+                keep_place(mut s.places, s.tabs[i].told_url, s.tabs[i].mind.place)
+                close_page(s.tabs[i].web)
+                s.tabs[i].web = 0
+                s.tabs[i].dropped = true
+            }
+        }
+        let pause: u32 = if playing { 8 } else if unlaid { 50 } else if (resting || later) && s.hidden { 1000 } else if resting { 10000 } else if later { 60000 } else { 0xFFFFFFFF }
+        // A game in full screen on top: the page is not drawn meanwhile.
+        let look: u32 = if s.tabs[s.at].web != 0 && !s.hidden { cover_web(mut s.tabs[s.at].mind, s.tabs[s.at].web, window) } else { 0xFFFFFFFF }
+        if look < pause { pause = look }
+        if s.tabs[s.at].web != 0 { let _ = cool(mut s.tabs[s.at].mind, s.tabs[s.at].web, Web.now(), touched_in(window, 1000), mut s.tops) }
+        let lean: u32 = if s.tabs[s.at].web != 0 { lean_web(mut s.tabs[s.at].mind, s.tabs[s.at].web, window) } else { 0xFFFFFFFF }
+        if gliding {
+            s.pace = User.next_frame().to_i64()
+        } else {
+            // Chromium, if it was started for nothing.
+            let early = early_left(window)
+            User.wait(std.num.min(early, std.num.min(lean, pause)))
+        }
+    }
+    User.save_past(if hidden { 1 } else { 0 }, 0)
+    s.bar = false
+    for i in 0..s.tabs.len() {
+        end_tab(mut s.tabs[i])
+    }
+    0
+}

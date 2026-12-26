@@ -1,0 +1,55 @@
+// Translated from Chromium: third_party/blink/renderer/core/paint/box_painter_base.cc
+// (BoxPainterBase::PaintNormalBoxShadow). Copyright The Chromium Authors.
+// BSD licence, in LICENSE.chromium.
+
+namespace page
+
+/// One shadow of a `box-shadow` value. Inset ones are read but not kept.
+@derive(Copy)
+pub struct Shadow {
+    pub x: i64
+    pub y: i64
+    pub blur: i64
+    pub spread: i64
+    pub color: u32
+}
+
+/// The outer shadows of a box, in the order in which they are painted: the
+/// first of the list goes on top, so it comes last.
+pub fn shadows(value: str, size: i64, current: u32) -> Vec<Shadow> {
+    let u = Units { em: size, root: 16, vw: 1200, vh: 700 }
+    let out: Vec<Shadow> = []
+    for part in split_top(value, ',') {
+        let found = Shadow { x: 0, y: 0, blur: 0, spread: 0, color: current }
+        let n: u64 = 0
+        let inset = false
+        for word in split_top(part, ' ') {
+            if word == "inset" {
+                inset = true
+            } else if color(word, current) is .Some(c) {
+                found.color = c
+            } else if length(if word == "0" { "0px" } else { word }, u) is .Some(l) {
+                if n == 0 { found.x = l.px }
+                if n == 1 { found.y = l.px }
+                if n == 2 { found.blur = std.num.max(l.px, 0) }
+                if n == 3 { found.spread = l.px }
+                n += 1
+            }
+        }
+        if !inset && n >= 2 && found.color >= 0x01000000 && (found.x != 0 || found.y != 0 || found.blur != 0 || found.spread > 0) {
+            out.push(found)
+        }
+    }
+    out.reverse()
+    out
+}
+
+/// The shape that casts the shadow of the box `r`, empty if nothing is left.
+pub fn shadow_shape(s: Shadow, r: Rect) -> Rect {
+    Rect { x0: r.x0 + s.x - s.spread, y0: r.y0 + s.y - s.spread, x1: r.x1 + s.x + s.spread, y1: r.y1 + s.y + s.spread }
+}
+
+/// Its corners: sharp ones stay sharp whatever the spread.
+pub fn shadow_radius(s: Shadow, radius: i64) -> i64 {
+    if radius <= 0 { 0 } else { std.num.max(radius + s.spread, 0) }
+}

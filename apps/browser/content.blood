@@ -1,0 +1,163 @@
+namespace browser
+
+/// Turns a parsed document into a flat list of lines and links. There is no CSS
+/// layout yet.
+pub struct Line {
+    pub text: str
+    pub heading: bool
+    /// Absolute target of a link line, otherwise empty.
+    pub href: str
+    /// Address of an image shown on this line, otherwise empty.
+    pub image: str = ""
+}
+
+pub const MAX_LINES: u64 = 400
+const WIDTH: u64 = 90
+
+priv fn hidden(name: str) -> bool {
+    name == "script" || name == "style" || name == "head" || name == "noscript" || name == "template" || name == "svg" || name == "select"
+}
+
+priv fn is_block(name: str) -> bool {
+    name == "p" || name == "div" || name == "li" || name == "br" || name == "tr" || name == "ul" || name == "ol" || name == "table" || name == "section" || name == "article" || name == "header" || name == "footer" || name == "nav" || name == "pre" || heading(name)
+}
+
+priv fn heading(name: str) -> bool {
+    name.len() == 2 && name.byte(0) == 'h' && name.byte(1) >= '1' && name.byte(1) <= '6'
+}
+
+/// Resolves `href` against the page address. Unsupported schemes give "".
+pub fn resolve(base: str, href: str) -> str {
+    if href.starts_with("http://") || href.starts_with("https://") {
+        return href.clone()
+    }
+    if href.is_empty() || href.starts_with("#") {
+        return ""
+    }
+    for i in 0..href.len() {
+        if href.byte(i) == '/' || href.byte(i) == '?' {
+            break
+        }
+        if href.byte(i) == ':' {
+            return ""
+        }
+    }
+    let .Some(u) = parse_url(base) else { return "" }
+    let scheme = if u.secure { "https" } else { "http" }
+    if href.starts_with("//") {
+        return "$scheme:$href"
+    }
+    let origin = "$scheme://${u.host}:${u.port}"
+    if href.starts_with("/") {
+        return "$origin$href"
+    }
+    let cut: u64 = 0
+    for i in 0..u.path.len() {
+        if u.path.byte(i) == '?' {
+            break
+        }
+        if u.path.byte(i) == '/' {
+            cut = i + 1
+        }
+    }
+    let dir: str = u.path[0..cut].clone()
+    "$origin$dir$href"
+}
+
+priv fn flush(mut out: Vec<Line>, mut words: str, is_heading: bool, href: str) {
+    let line = ""
+    for word in words.replace("\n", " ").replace("\t", " ").split(" ") {
+        if word.is_empty() {
+            continue
+        }
+        if !line.is_empty() && line.len() + word.len() >= WIDTH && out.len() < MAX_LINES {
+            out.push(Line { text: line.clone(), heading: is_heading, href: href.clone() })
+            line = ""
+        }
+        if !line.is_empty() {
+            line.push(" ")
+        }
+        line.push(word)
+    }
+    if !line.is_empty() && out.len() < MAX_LINES {
+        out.push(Line { text: line, heading: is_heading, href: href.clone() })
+    }
+    words = ""
+}
+
+priv fn walk(doc: dom.Document, node: u64, base: str, depth: u64, is_heading: bool, mut words: str, mut out: Vec<Line>) {
+    let at = doc.nodes[node].first_child
+    while at != dom.NONE && out.len() < MAX_LINES && depth < 300 {
+        if doc.nodes[at].kind is .Text {
+            words.push(doc.nodes[at].data)
+        } else if doc.nodes[at].kind is .Element {
+            let name = doc.name_of(at)
+            if name == "a" {
+                flush(mut out, mut words, is_heading, "")
+                let target = resolve(base, doc.attr(at, "href") ?? "")
+                let label = doc.text_content(at)
+                flush(mut out, mut label, is_heading, target)
+            } else if name == "img" {
+                let alt: str = doc.attr(at, "alt") ?? ""
+                let source = resolve(base, doc.attr(at, "src") ?? "")
+                if !source.is_empty() && out.len() < MAX_LINES {
+                    flush(mut out, mut words, is_heading, "")
+                    out.push(Line { text: alt.clone(), heading: false, href: "", image: source })
+                } else if !alt.is_empty() {
+                    words.push(" [imagen: $alt] ")
+                }
+            } else if name == "pre" {
+                flush(mut out, mut words, is_heading, "")
+                for row in doc.text_content(at).lines() {
+                    if out.len() < MAX_LINES {
+                        out.push(Line { text: row.clone(), heading: false, href: "" })
+                    }
+                }
+            } else if !hidden(name) {
+                let block = is_block(name)
+                if block {
+                    flush(mut out, mut words, is_heading, "")
+                }
+                let inner = is_heading || heading(name)
+                if name == "li" {
+                    words.push("• ")
+                }
+                walk(doc, at, base, depth + 1, inner, mut words, mut out)
+                if block {
+                    flush(mut out, mut words, inner, "")
+                }
+            }
+        }
+        at = doc.nodes[at].next
+    }
+}
+
+pub fn lines(source: str, base: str) -> Vec<Line> {
+    // Anything that does not open with a tag is shown as plain text.
+    if !source.trim().starts_with("<") {
+        let plain: Vec<Line> = []
+        for row in source.lines() {
+            if plain.len() < MAX_LINES {
+                plain.push(Line { text: row.clone(), heading: false, href: "" })
+            }
+        }
+        return plain
+    }
+    lines_of(html.parse(source), base)
+}
+
+pub fn lines_of(doc: dom.Document, base: str) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let words = ""
+    let body = doc.query(0, "body") ?? 0
+    walk(doc, body, base, 0, false, mut words, mut out)
+    flush(mut out, mut words, false, "")
+    out
+}
+
+pub fn title_of(doc: dom.Document) -> str {
+    match doc.query(0, "title") {
+        .Some(node) => doc.text_content(node).trim().clone(),
+        .None => "",
+    }
+}

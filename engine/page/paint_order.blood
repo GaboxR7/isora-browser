@@ -1,0 +1,206 @@
+// What is painted before what, from section 9.9 and Appendix E of CSS 2, with
+// the later rules that a transform or an opacity below 1 also make a stacking
+// context.
+//
+// Layout gives a flat list of things and, for each, the element that it is
+// painted with. Two simplifications follow from that:
+// - Blocks, floats and text of one element are not told apart: they keep the
+//   order in which layout made them.
+// - Of the box of a context only the background goes below the children with a
+//   negative `z-index`. Its borders are painted with the rest.
+
+namespace page
+
+/// Whether it makes a stacking context. A `Style` does not say whether the
+/// element is an item of a flex or grid box, where `z-index` works without a
+/// position.
+priv fn is_context(s: Style) -> bool {
+    s.position is .Fixed || s.sticky || (!(s.position is .Static) && !s.z_auto) || s.opacity < 1000 || s.transform != 0
+}
+
+/// Whether it is painted apart from the flow around it.
+priv fn is_stacked(s: Style) -> bool {
+    !(s.position is .Static) || is_context(s)
+}
+
+/// The place of an element among its siblings from back to front. Without a
+/// position its `z-index` does not count.
+priv fn stack_level(s: Style) -> i64 {
+    if s.position is .Static || s.z_auto { 0 } else { s.z }
+}
+
+/// What painting needs to know about each node.
+@derive(Copy)
+priv struct Stacking {
+    /// The nearest element above that makes a context, or 0.
+    home: u64
+    /// Its number in tree order.
+    rank: u64
+    /// The first of its things.
+    first: u64
+    /// Whether it is already among the children of its home.
+    known: bool = false
+    /// If it makes a context, where its children are in the sorted list.
+    from: u64 = 0
+    to: u64 = 0
+}
+
+/// Something stacked inside a context.
+@derive(Copy)
+priv struct Stacked {
+    node: u64
+    home: u64
+    level: i64
+    rank: u64
+}
+
+/// How far the painting of an element has got.
+@derive(Copy)
+priv struct Progress {
+    node: u64
+    /// The next of its children.
+    next: u64
+    /// Whether its own things are painted.
+    told: bool = false
+}
+
+/// Finds the context that each node is in, going down the tree once.
+priv fn stacking_of(p: Page, things: u64) -> Vec<Stacking> {
+    let count = p.doc.nodes.len()
+    let out: Vec<Stacking> = []
+    out.reserve(count)
+    for i in 0..count {
+        // Nodes out of the tree would go last.
+        out.push(Stacking { home: 0, rank: count + i, first: things })
+    }
+    let rank: u64 = 0
+    let at = p.doc.next_in_tree(0, 0)
+    while at != dom.NONE {
+        let up = p.doc.nodes[at].parent
+        // Without a box of its own there is no context either.
+        let inside = up != 0 && is_context(p.styles[up]) && !(p.styles[up].display is .Contents)
+        out[at].home = if inside { up } else { out[up].home }
+        out[at].rank = rank
+        rank += 1
+        at = p.doc.next_in_tree(0, at)
+    }
+    out
+}
+
+/// Whether the first thing that layout makes for an element is its own box.
+priv fn starts_with_box(p: Page, node: u64) -> bool {
+    let s = p.styles[node]
+    p.live || (fills(s) && s.display is .Block | .InlineBlock | .Flex | .InlineFlex | .Grid | .Table | .Row | .Cell | .RowGroup)
+}
+
+/// The first child that takes part in layout, or `dom.NONE`.
+priv fn first_shown(p: Page, node: u64) -> u64 {
+    let at = p.doc.nodes[node].first_child
+    while at != dom.NONE && (hidden(p, at) || (p.doc.nodes[at].kind is .Text && blank(p.doc.nodes[at].data))) {
+        at = p.doc.nodes[at].next
+    }
+    at
+}
+
+/// How many of the first things are the background of the page. It is that of
+/// `html`, or of `body` when `html` has none, and it goes below everything,
+/// whatever the element is painted with.
+priv fn grounds(p: Page, of: Vec<u64>) -> u64 {
+    let html = first_shown(p, 0)
+    if html == dom.NONE || tag(p, html) != "html" {
+        return 0
+    }
+    let layer = if is_stacked(p.styles[html]) { html } else { 0 }
+    let n: u64 = 0
+    if starts_with_box(p, html) {
+        if of.is_empty() || of[0] != layer {
+            return 0
+        }
+        n = 1
+    }
+    let body = first_shown(p, html)
+    if fills(p.styles[html]) || body == dom.NONE || tag(p, body) != "body" || !in_flow(p.styles[body]) || !starts_with_box(p, body) {
+        return n
+    }
+    if is_stacked(p.styles[body]) { layer = body }
+    if n < of.len() && of[n] == layer { n + 1 } else { n }
+}
+
+/// The order in which to paint. `of[i]` is the nearest stacked element that
+/// thing number `i` belongs to, or 0 if it is in the normal flow. Every index
+/// comes out exactly once.
+///
+/// Nothing here calls itself, so the depth of the tree does not matter, and all
+/// the steps but one sort are a single pass.
+priv fn paint_order(p: Page, of: Vec<u64>) -> Vec<u64> {
+    let count = of.len()
+    let nodes = stacking_of(p, count)
+    let out: Vec<u64> = []
+    out.reserve(count)
+    let ground = grounds(p, of)
+    for i in 0..ground {
+        out.push(i)
+    }
+    // The things of each element in a chain, which ends in `count`.
+    let after: Vec<u64> = []
+    after.reserve(count)
+    for _ in 0..count {
+        after.push(count)
+    }
+    let kids: Vec<Stacked> = []
+    let i = count
+    while i > ground {
+        i -= 1
+        let node = if of[i] < nodes.len() { of[i] } else { 0 }
+        after[i] = nodes[node].first
+        nodes[node].first = i
+        // It and the contexts around it, up to one that is known.
+        while node != 0 && !nodes[node].known {
+            nodes[node].known = true
+            kids.push(Stacked { node: node, home: nodes[node].home, level: stack_level(p.styles[node]), rank: nodes[node].rank })
+            node = nodes[node].home
+        }
+    }
+    kids.sort_by { a, b =>
+        if a.home != b.home { a.home.cmp(b.home) } else if a.level != b.level { a.level.cmp(b.level) } else { a.rank.cmp(b.rank) }
+    }
+    for k in 0..kids.len() {
+        let home = kids[k].home
+        if nodes[home].to == 0 {
+            nodes[home].from = k
+        }
+        nodes[home].to = k + 1
+    }
+    let path: Vec<Progress> = [Progress { node: 0, next: nodes[0].from }]
+    while !path.is_empty() {
+        let top = path.len() - 1
+        let at = path[top]
+        let s = nodes[at.node]
+        if !at.told && (at.next >= s.to || kids[at.next].level >= 0) {
+            // Those behind are done: now its own things.
+            let thing = s.first
+            while thing < count {
+                out.push(thing)
+                thing = after[thing]
+            }
+            path[top].told = true
+        } else if at.next < s.to {
+            path[top].next += 1
+            let node = kids[at.next].node
+            let first = nodes[node].first
+            // The box of `html` or `body` may be painted already, as the ground.
+            let boxed = starts_with_box(p, node)
+            for i in 0..ground {
+                boxed = boxed && of[i] != node
+            }
+            if first < count && boxed {
+                out.push(first)
+                nodes[node].first = after[first]
+            }
+            path.push(Progress { node: node, next: nodes[node].from })
+        } else {
+            path.truncate(top)
+        }
+    }
+    out
+}

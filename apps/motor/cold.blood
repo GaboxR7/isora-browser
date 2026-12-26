@@ -1,0 +1,267 @@
+namespace motor
+
+// How much of the memory of the computer the page in sight may hold. Chromium
+// asks for much and touches little of it, so each of its programs is given a
+// top: when it needs more than that, Windows takes back what it touched longest
+// ago. The number is low and does not jump, which emptying every few seconds
+// did. A top that is too low makes a program fetch the same memory again and
+// again, and then it stutters: that is counted, and the top goes up by itself.
+// The bridge says which programs of Chromium there are.
+
+/// What Windows tells and needs to hear about the memory of a program.
+pub extern service Memory {
+    fn program(access: u32, inherit: i32, id: u32) -> u64 = "OpenProcess";
+    fn own() -> u64 = "GetCurrentProcess";
+    fn keep(program: u64, least: u64, most: u64, flags: u32) -> i32 = "SetProcessWorkingSetSizeEx";
+    fn used(program: u64, @ptr mut out: [i64], size: u32) -> i32 = "K32GetProcessMemoryInfo";
+    fn close(program: u64) -> i32 = "CloseHandle";
+}
+
+/// `PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION`: enough for this and
+/// for nothing else.
+const ONLY_KEEP: u32 = 0x1100
+
+/// Both limits like this mean: take away all that is not touched again. Nothing
+/// is lost; what is needed comes back as it is used.
+const ALL: u64 = 0xFFFFFFFFFFFFFFFF
+
+/// `QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_ENABLE`: the most
+/// is kept to, the least is only a wish.
+const KEPT_TO: u32 = 6
+
+/// The programs of Chromium that are looked at, at most.
+const MOST_PROGRAMS: u64 = 64
+
+const MB: i64 = 1024 * 1024
+
+/// What `Mind.settled` says of a page: it has just started, Chromium was asked to
+/// keep little for it, that is about to be made sure of, or it is done.
+const STARTED: i64 = -1
+const ASKED: i64 = -2
+const EASY: i64 = 0
+const TIGHT: i64 = 1
+
+/// How often the programs are looked at while a page starts and once it is
+/// going, and how long after `ASKED` the tops come down, in milliseconds.
+const LOOK_EASY: u32 = 1000
+const LOOK_TIGHT: u32 = 2000
+const TO_TIGHTEN: u64 = 2000
+
+/// Then they are emptied too, once: what a page used only to start is gone, also
+/// if it was less than the top. Not more often than this: a page can change its
+/// address as it is used.
+const TO_EMPTY: u64 = 60000
+
+/// Pieces of memory of 4 KB fetched again in a second: from the first on, the
+/// top is too low; under the second it may be more than is needed.
+const TOO_MANY: i64 = 25000
+const FEW: i64 = 10000
+/// Under this it hardly needs what it has, and the top goes below its base, down
+/// to half. From `ENOUGH` on that was too far: it goes back up a step, and does
+/// not go under that again while the same page is on.
+const HARDLY: i64 = 9000
+const ENOUGH: i64 = 18000
+
+/// While the page is used the tops are this many times higher, and so long after:
+/// with less, it stops for up to a third of a second when it is scrolled. A page that
+/// is only watched stays under its base.
+const ROOMY: i64 = 3
+const ROOMY_FOR: u64 = 4000
+/// How often it is looked at whether the page is used, in milliseconds.
+const LOOK_USED: u32 = 200
+
+/// Looks in a row before a top moves. One look with many is only a program that
+/// gets back what it had, as when Chromium empties itself.
+const TIRED: u32 = 2
+const CALM: u32 = 5
+
+/// The top of one program of Chromium.
+pub struct Top {
+    id: u32
+    /// Where it starts, and where it is. 0: it has none yet.
+    base: i64
+    most: i64
+    /// The lowest that did for this page, once it is known.
+    low: i64
+    /// Pieces fetched since the program began, when it was last looked at.
+    fetched: i64
+    tired: u32
+    calm: u32
+}
+
+/// What is remembered between looks.
+pub struct Tops {
+    list: Vec<Top>
+    looked: u64
+    asked: u64
+    emptied: u64
+    /// When the page was last used, while its tops are high for that. Else 0.
+    used: u64
+}
+
+priv fn no_tops() -> Tops { Tops { list: [], looked: 0, asked: 0, emptied: 0, used: 0 } }
+
+/// The top that a program of this kind begins with, or 0 for those that never
+/// use much. The numbers are `COREWEBVIEW2_PROCESS_KIND`: 0 is the one that runs
+/// the others, 1 shows pages, 2 are the network, the sound and the files, and 4
+/// draws the pages. With 50 for the pages a video
+/// loses frames, and with 12 for the first one it is busy all the time.
+priv fn base_of(kind: u32) -> i64 {
+    match kind {
+        0 => 40 * MB
+        1 => 90 * MB
+        2 => 12 * MB
+        4 => 30 * MB
+        _ => 0
+    }
+}
+
+/// Looks at the programs of Chromium, if it is the moment, and moves their tops.
+/// `now` is in milliseconds and `touched` says that the page is being used.
+/// Returns how many tops changed.
+priv fn cool(mut m: Mind, web: u64, now: u64, touched: bool, mut tops: Tops) -> u32 needs { Web, Memory } {
+    // Who begins to use the page does not wait for the next look.
+    let begins = touched && m.settled == TIGHT && tops.used == 0
+    if m.asleep != 0 || (m.look_at > now && !begins) { return 0 }
+    m.look_at = now + LOOK_EASY.to_u64()
+    let ids = page_programs(web, MOST_PROGRAMS)
+    let count = ids.len() / 2
+    if count == 0 { return 0 }
+    let state = m.settled
+    if state == ASKED { tops.asked = now }
+    let was_roomy = tops.used != 0
+    if state != TIGHT { tops.used = 0 } else if touched { tops.used = now } else if now >= tops.used + ROOMY_FOR { tops.used = 0 }
+    let roomy = tops.used != 0
+    let tighten = state == EASY && tops.asked != 0 && now >= tops.asked + TO_TIGHTEN && !touched
+    let empty = tighten && (tops.emptied == 0 || now >= tops.emptied + TO_EMPTY)
+    let passed = std.num.max(now - tops.looked, 1).to_i64()
+    let told: u32 = 0
+    let hurry = roomy
+    let list: Vec<Top> = []
+    for i in 0..count {
+        let id = ids[i * 2]
+        let base = base_of(ids[i * 2 + 1])
+        if base == 0 { continue }
+        let program = Memory.program(ONLY_KEEP, 0, id)
+        if program == 0 { continue }
+        let fetched = fetched_by(program)
+        let top = Top { id: id, base: base, most: 0, low: 0, fetched: fetched, tired: 0, calm: 0 }
+        let known = false
+        for old in tops.list {
+            if old.id == id && fetched >= old.fetched { top = old; known = true }
+        }
+        let was = top.most
+        if state == STARTED {
+            // It needs more at first, but not without end. If it asks for the same
+            // again and again, it gets more.
+            top.most = std.num.max(top.most, base * 2)
+            if known && fetched - top.fetched >= TOO_MANY * 3 * passed / 1000 { top.most += base }
+        } else if tighten {
+            top.most = base
+            top.low = 0
+        } else if state == TIGHT && known && top.most == 0 {
+            top.most = base * 2
+        } else if known && top.most != 0 {
+            if roomy {
+                top.most = std.num.max(top.most, base * ROOMY)
+                top.tired = 0
+                top.calm = 0
+            } else if was_roomy {
+                top.most = base
+                top.low = 0
+            } else {
+                move_top(mut top, (fetched - top.fetched) * 1000 / passed)
+            }
+        }
+        top.fetched = fetched
+        if top.tired != 0 || (top.most < base && base >= 30 * MB) { hurry = true }
+        if empty { let _ = Memory.keep(program, ALL, ALL, 0) }
+        if top.most != was && hold(program, top.most) { told += 1 }
+        let _ = Memory.close(program)
+        list.push(top)
+    }
+    tops.list = list
+    tops.looked = now
+    if tighten {
+        let _ = Memory.keep(Memory.own(), ALL, ALL, 0)
+        tops.asked = 0
+        if empty { tops.emptied = now }
+    }
+    let tight = tighten || state == TIGHT
+    m.settled = if tight { TIGHT } else { EASY }
+    m.look_at = Web.now() + (if tight && !hurry { LOOK_TIGHT } else { LOOK_EASY }).to_u64()
+    told
+}
+
+/// Whether Windows will not let `program` hold more than `most`.
+priv fn hold(program: u64, most: i64) -> bool needs { Memory } {
+    Memory.keep(program, MB.to_u64(), most.to_u64(), KEPT_TO) != 0
+}
+
+/// Moves a top after some time with `fetched` pieces fetched again each second.
+priv fn move_top(mut top: Top, fetched: i64) {
+    if top.most < top.base && fetched >= ENOUGH {
+        top.most = if fetched >= TOO_MANY * 2 { top.base } else { std.num.min(top.most + top.most / 4, top.base) }
+        top.low = std.num.max(top.low, std.num.min(top.most, top.base * 4 / 5))
+        top.tired = 0
+        top.calm = 0
+        return
+    }
+    top.tired = if fetched >= TOO_MANY { top.tired + 1 } else { 0 }
+    let least = if fetched < HARDLY { std.num.max(top.low, top.base / 2) } else { top.base }
+    top.calm = if fetched < FEW && top.most > least { top.calm + 1 } else { 0 }
+    if top.tired >= TIRED {
+        top.most = if fetched >= TOO_MANY * 3 { top.most * 2 } else { top.most + top.most / 4 }
+        top.tired = 0
+    } else if top.calm >= CALM {
+        top.most = std.num.max(top.most - top.most / 5, least)
+        top.calm = 0
+    }
+}
+/// The pieces of memory that `program` has fetched since it began.
+priv fn fetched_by(program: u64) -> i64 needs { Memory } {
+    // PROCESS_MEMORY_COUNTERS_EX2: its size and this number, 32 bits each, and
+    // eleven more that are not needed here.
+    let out: Vec<i64> = []
+    for _ in 0..12 { out.push(0) }
+    out[0] = 96
+    if Memory.used(program, mut out.items.slice_mut(0, 12), 96) != 0 { (out[0] >> 32) & 0xFFFFFFFF } else { 0 }
+}
+
+test "a top goes up when it is too low and comes down slowly" {
+    let top = Top { id: 1, base: 90 * MB, most: 90 * MB, low: 0, fetched: 0, tired: 0, calm: 0 }
+    for _ in 0..100 { move_top(mut top, 12000) }
+    assert top.most == 90 * MB
+    // Once is not enough.
+    move_top(mut top, 90000)
+    move_top(mut top, 12000)
+    move_top(mut top, 30000)
+    assert top.most == 90 * MB
+    move_top(mut top, 30000)
+    assert top.most == 90 * MB + 90 * MB / 4
+    for _ in 0..TIRED { move_top(mut top, 90000) }
+    assert top.most == 2 * (90 * MB + 90 * MB / 4)
+    let high = top.most
+    for _ in 0..CALM - 1 { move_top(mut top, 100) }
+    assert top.most == high
+    move_top(mut top, 100)
+    assert top.most == high - high / 5
+    for _ in 0..100 { move_top(mut top, HARDLY) }
+    assert top.most == 90 * MB
+    // Lower if it is hardly needed, and back at the first sign.
+    for _ in 0..100 { move_top(mut top, 100) }
+    assert top.most == 45 * MB
+    move_top(mut top, HARDLY)
+    assert top.most == 45 * MB
+    move_top(mut top, ENOUGH)
+    let step = 45 * MB + 45 * MB / 4
+    assert top.most == step
+    for _ in 0..100 { move_top(mut top, 100) }
+    assert top.most == step
+    move_top(mut top, TOO_MANY * 2)
+    assert top.most == 90 * MB
+    // In between, it stays where it is.
+    top.most = 150 * MB
+    for _ in 0..100 { move_top(mut top, 15000) }
+    assert top.most == 150 * MB
+}

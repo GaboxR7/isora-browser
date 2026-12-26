@@ -1,0 +1,226 @@
+namespace dom
+
+/// Event dispatch with capture, target and bubble phases, following the DOM
+/// Standard's order.
+///
+/// A listener is a number chosen by the caller (`handler`), not a closure:
+/// Blood cannot store closures, and a JavaScript binding will map the number to
+/// a function. Dispatch is pulled, so a handler may change the tree and the
+/// listeners between two calls:
+///
+/// ```
+/// let run = doc.start_event(target, "click", EventInit { bubbles: true })
+/// while run.next(events) is .Some(call) {
+///     // run `call.handler`; it may call run.stop_propagation()
+/// }
+/// ```
+@derive(Copy, Eq)
+pub enum Phase {
+    Capturing
+    AtTarget
+    Bubbling
+}
+
+@derive(Copy)
+pub struct ListenerOptions {
+    pub capture: bool = false
+    pub once: bool = false
+    /// A passive listener cannot cancel the event.
+    pub passive: bool = false
+}
+
+priv struct Listener {
+    serial: u64
+    event: str
+    handler: u64
+    options: ListenerOptions
+}
+
+/// Listeners of one document, indexed by node id.
+pub struct EventListeners {
+    priv by_node: Vec<Vec<Listener>>
+    priv serial: u64
+}
+
+pub fn EventListeners.new() -> EventListeners {
+    EventListeners { by_node: [], serial: 0 }
+}
+
+priv fn EventListeners.find(l: EventListeners, node: u64, event: str, handler: u64, capture: bool) -> Option<u64> {
+    if node >= l.by_node.len() {
+        return .None
+    }
+    for i in 0..l.by_node[node].len() {
+        if l.by_node[node][i].handler == handler && l.by_node[node][i].options.capture == capture && l.by_node[node][i].event == event {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Adds a listener. Repeating the same node, event, handler and capture flag
+/// does nothing.
+pub fn EventListeners.add(mut l: EventListeners, node: u64, event: str, handler: u64, options: ListenerOptions) {
+    if l.find(node, event, handler, options.capture) is .Some(_) {
+        return
+    }
+    l.by_node.reserve(std.num.max(node + 1, l.by_node.len()) - l.by_node.len())
+    while l.by_node.len() <= node {
+        l.by_node.push([])
+    }
+    l.serial += 1
+    l.by_node[node].push(Listener { serial: l.serial, event: event.clone(), handler: handler, options: options })
+}
+
+priv fn EventListeners.drop_at(mut l: EventListeners, node: u64, index: u64) {
+    let kept: Vec<Listener> = []
+    for i in 0..l.by_node[node].len() {
+        if i != index {
+            let item = Listener {
+                serial: l.by_node[node][i].serial,
+                event: l.by_node[node][i].event.clone(),
+                handler: l.by_node[node][i].handler,
+                options: l.by_node[node][i].options,
+            }
+            kept.push(move item)
+        }
+    }
+    l.by_node[node] = kept
+}
+
+pub fn EventListeners.remove(mut l: EventListeners, node: u64, event: str, handler: u64, capture: bool) {
+    if l.find(node, event, handler, capture) is .Some(i) {
+        l.drop_at(node, i)
+    }
+}
+
+@derive(Copy)
+pub struct EventInit {
+    pub bubbles: bool = false
+    pub cancelable: bool = false
+}
+
+/// One handler to run now.
+@derive(Copy)
+pub struct Invocation {
+    pub handler: u64
+    pub current_target: u64
+    pub phase: Phase
+}
+
+pub struct EventRun {
+    pub event: str
+    pub target: u64
+    priv init: EventInit
+    /// Target first, then its ancestors. Fixed when the event starts.
+    priv path: Vec<u64>
+    /// Index into the capture pass followed by the bubble pass.
+    priv step: u64
+    /// Serials of the current node's listeners for this pass.
+    priv pending: Vec<u64>
+    priv cursor: u64
+    priv node: u64
+    priv passive: bool
+    priv stopped: bool
+    priv stopped_now: bool
+    priv canceled: bool
+}
+
+/// Starts an event at `target`. A detached subtree has a path that ends at its
+/// own root, not at the document.
+pub fn Document.start_event(doc: Document, target: u64, event: str, init: EventInit) -> EventRun {
+    let attached = doc.contains(0, target)
+    let path: Vec<u64> = [target]
+    let at = target
+    while at != 0 {
+        at = doc.nodes[at].parent
+        if at != 0 || attached {
+            path.push(at)
+        }
+    }
+    EventRun {
+        event: event.clone(),
+        target: target,
+        init: init,
+        path: path,
+        step: 0,
+        pending: [],
+        cursor: 0,
+        node: target,
+        passive: false,
+        stopped: false,
+        stopped_now: false,
+        canceled: false,
+    }
+}
+
+/// Lets the current node's remaining listeners run, then ends the event.
+pub fn EventRun.stop_propagation(mut r: EventRun) {
+    r.stopped = true
+}
+
+/// Ends the event at once.
+pub fn EventRun.stop_immediate_propagation(mut r: EventRun) {
+    r.stopped = true
+    r.stopped_now = true
+}
+
+pub fn EventRun.prevent_default(mut r: EventRun) {
+    if r.init.cancelable && !r.passive {
+        r.canceled = true
+    }
+}
+
+/// True when the default action must not happen.
+pub fn EventRun.default_prevented(r: EventRun) -> bool {
+    r.canceled
+}
+
+/// The next handler to run, or `None` when the event is over.
+pub fn EventRun.next(mut r: EventRun, mut l: EventListeners) -> Option<Invocation> {
+    let depth = r.path.len()
+    loop {
+        if r.stopped_now {
+            return .None
+        }
+        while r.cursor < r.pending.len() {
+            let serial = r.pending[r.cursor]
+            r.cursor += 1
+            // Pass `step - 1` is the one `pending` was collected for.
+            let capturing = r.step <= depth
+            for i in 0..l.by_node[r.node].len() {
+                if l.by_node[r.node][i].serial == serial {
+                    let handler = l.by_node[r.node][i].handler
+                    let options = l.by_node[r.node][i].options
+                    if options.once {
+                        l.drop_at(r.node, i)
+                    }
+                    r.passive = options.passive
+                    let phase: Phase = if r.node == r.target { .AtTarget } else if capturing { .Capturing } else { .Bubbling }
+                    return .Some(Invocation { handler: handler, current_target: r.node, phase: phase })
+                }
+            }
+            // Removed since it was collected: skip it.
+        }
+        if r.stopped || r.step >= depth * 2 {
+            return .None
+        }
+        let capturing = r.step < depth
+        // Capture runs from the root down, bubble from the target up.
+        let position = if capturing { depth - 1 - r.step } else { r.step - depth }
+        r.step += 1
+        r.node = r.path[position]
+        r.pending.clear()
+        r.cursor = 0
+        if !capturing && position > 0 && !r.init.bubbles {
+            continue
+        }
+        if r.node < l.by_node.len() {
+            for i in 0..l.by_node[r.node].len() {
+                if l.by_node[r.node][i].options.capture == capturing && l.by_node[r.node][i].event == r.event {
+                    r.pending.push(l.by_node[r.node][i].serial)
+                }
+            }
+        }
+    }
+}

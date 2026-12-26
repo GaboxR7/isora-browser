@@ -1,0 +1,82 @@
+namespace movil
+
+// What the address bar accepts, as apps/motor/address.blood.
+
+priv fn hex_digit(v: u8) -> u8 {
+    if v < 10 { '0' + v } else { 'A' + (v - 10) }
+}
+
+pub fn encode_query(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' {
+            out.push_byte(c)
+        } else if c == ' ' {
+            out.push_byte('+')
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex_digit(c / 16))
+            out.push_byte(hex_digit(c % 16))
+        }
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+/// The server that `text` names, without its port nor what is before "@".
+priv fn server(text: str) -> str {
+    let from: u64 = 0
+    let end: u64 = 0
+    while end < text.len() && text.byte(end) != '/' && text.byte(end) != '?' && text.byte(end) != '#' {
+        if text.byte(end) == '@' { from = end + 1 }
+        end += 1
+    }
+    let stop = from
+    while stop < end && text.byte(stop) != ':' {
+        stop += 1
+    }
+    page.lower(text[from..stop].clone())
+}
+
+/// `localhost` or four numbers: a server of this telephone or of the house,
+/// which have no certificates.
+priv fn own_machine(host: str) -> bool {
+    let dots: u64 = 0
+    let numbers = !host.is_empty()
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if c == '.' { dots += 1 } else if c < '0' || c > '9' { numbers = false }
+    }
+    host == "localhost" || host.ends_with(".localhost") || (numbers && dots == 3)
+}
+
+/// "a.b" is a name; "3.14", "hola." and ".b" are not.
+priv fn is_name(host: str) -> bool {
+    let dot: u64 = 0
+    for i in 0..host.len() {
+        if host.byte(i) == '.' { dot = i }
+    }
+    if dot == 0 || dot + 1 >= host.len() { return false }
+    let c = host.byte(dot + 1)
+    (c >= 'a' && c <= 'z') || c >= 128
+}
+
+/// Turns typed text into an address, or "" for the start page.
+pub fn destination(typed: str, engine: i64) -> str {
+    let text: str = typed.trim().clone()
+    let small = page.lower(text)
+    if text.is_empty() || small.starts_with("http://") || small.starts_with("https://") {
+        return text
+    }
+    if !text.contains(" ") && !text.contains("@") {
+        let host = server(text)
+        if own_machine(host) { return "http://$text" }
+        if is_name(host) { return "https://$text" }
+    }
+    let q = encode_query(text)
+    match engine {
+        1 => "https://www.bing.com/search?q=$q",
+        2 => "https://duckduckgo.com/?q=$q",
+        _ => "https://www.google.com/search?q=$q",
+    }
+}

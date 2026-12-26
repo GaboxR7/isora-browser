@@ -1,0 +1,207 @@
+namespace html
+
+/// A simplified tree builder. It supplies `html`, `head` and `body`, handles
+/// void elements and the common implied end tags. It does not implement the
+/// WHATWG insertion modes, table foster parenting or the adoption agency.
+///
+/// `MAX_DEPTH` bounds the open-element stack, so every stack search costs a
+/// constant and parsing stays linear on hostile input.
+pub const MAX_DEPTH: u64 = 256
+
+priv struct Builder {
+    doc: dom.Document
+    open: Vec<u64>
+    root: u64
+    head: u64
+    body: u64
+}
+
+priv fn is_void(name: str) -> bool {
+    name == "br" || name == "img" || name == "meta" || name == "link" || name == "input" || name == "hr" || name == "area" || name == "base" || name == "col" || name == "embed" || name == "source" || name == "track" || name == "wbr"
+}
+
+priv fn is_head_element(name: str) -> bool {
+    name == "title" || name == "meta" || name == "link" || name == "style" || name == "base" || name == "script"
+}
+
+priv fn closes_p(name: str) -> bool {
+    name == "p" || name == "div" || name == "ul" || name == "ol" || name == "table" || name == "form" || name == "pre" || name == "hr" || name == "blockquote" || name == "section" || name == "article" || name == "header" || name == "footer" || name == "nav" || is_heading(name)
+}
+
+priv fn is_heading(name: str) -> bool {
+    name.len() == 2 && name.byte(0) == 'h' && name.byte(1) >= '1' && name.byte(1) <= '6'
+}
+
+/// Appends a node this builder just created. Such a node is detached and has
+/// no descendants among the open elements, so the tree cannot refuse it.
+priv fn attach(mut b: Builder, parent: u64, child: u64) {
+    try {
+        b.doc.append_child(parent, child)?
+    } catch {
+        dom.HierarchyError { .. } => { assert false },
+    }
+}
+
+priv fn ensure_root(mut b: Builder) {
+    if b.root == dom.NONE {
+        b.root = b.doc.create_element("html")
+        attach(mut b, 0, b.root)
+        b.open.push(b.root)
+    }
+}
+
+priv fn ensure_head(mut b: Builder) {
+    ensure_root(mut b)
+    if b.head == dom.NONE {
+        b.head = b.doc.create_element("head")
+        attach(mut b, b.root, b.head)
+    }
+}
+
+priv fn ensure_body(mut b: Builder) {
+    ensure_head(mut b)
+    if b.body == dom.NONE {
+        b.body = b.doc.create_element("body")
+        attach(mut b, b.root, b.body)
+        b.open.truncate(1)
+        b.open.push(b.body)
+    }
+}
+
+priv fn current(b: Builder) -> u64 {
+    b.open[b.open.len() - 1]
+}
+
+/// Pops through the nearest open `name`. Stops at a `barrier` element, and
+/// never pops `html` or `body`.
+priv fn close(mut b: Builder, name: str, barrier: str, barrier2: str) {
+    let i = b.open.len()
+    while i > 0 {
+        i -= 1
+        let node = b.open[i]
+        let at = b.doc.name_of(node)
+        if at == name {
+            if node == b.root || node == b.body {
+                return
+            }
+            b.open.truncate(i)
+            return
+        }
+        if at == barrier || at == barrier2 {
+            return
+        }
+    }
+}
+
+priv fn implied_end_tags(mut b: Builder, name: str) {
+    if closes_p(name) {
+        close(mut b, "p", "table", "td")
+    }
+    if name == "li" {
+        close(mut b, "li", "ul", "ol")
+    } else if name == "dt" || name == "dd" {
+        close(mut b, "dt", "dl", "dl")
+        close(mut b, "dd", "dl", "dl")
+    } else if name == "option" {
+        close(mut b, "option", "select", "optgroup")
+    } else if name == "tr" {
+        close(mut b, "tr", "table", "tbody")
+    } else if name == "td" || name == "th" {
+        close(mut b, "td", "tr", "table")
+        close(mut b, "th", "tr", "table")
+    } else if is_heading(name) && is_heading(b.doc.name_of(current(b))) {
+        b.open.truncate(b.open.len() - 1)
+    }
+}
+
+priv fn start_tag(mut b: Builder, name: str, attrs: Vec<TagAttr>, self_closing: bool) {
+    let node: u64 = 0
+    if name == "html" {
+        ensure_root(mut b)
+        node = b.root
+    } else if name == "head" {
+        ensure_head(mut b)
+        node = b.head
+    } else if name == "body" {
+        ensure_body(mut b)
+        node = b.body
+    }
+    if node != dom.NONE {
+        // A repeated structural tag only adds attributes that are missing.
+        for a in attrs {
+            if b.doc.attr(node, a.name) is .None {
+                b.doc.set_attr(node, a.name, a.value.clone())
+            }
+        }
+        return
+    }
+    let parent: u64 = 0
+    let head_content = b.body == dom.NONE && b.open.len() <= 1 && is_head_element(name)
+    if head_content {
+        ensure_head(mut b)
+        parent = b.head
+    } else if b.body == dom.NONE && b.open.len() > 1 {
+        parent = current(b)
+    } else {
+        ensure_body(mut b)
+        implied_end_tags(mut b, name)
+        parent = current(b)
+    }
+    let el = b.doc.create_element(name)
+    for a in attrs {
+        b.doc.set_attr(el, a.name, a.value.clone())
+    }
+    attach(mut b, parent, el)
+    // HTML ignores `/>` on non-void elements.
+    if !is_void(name) && b.open.len() < MAX_DEPTH {
+        b.open.push(el)
+    }
+}
+
+priv fn is_blank(s: str) -> bool {
+    s.trim().is_empty()
+}
+
+priv fn text(mut b: Builder, data: str) {
+    let inside_head_element = b.open.len() > 1 && b.body == dom.NONE
+    if !inside_head_element {
+        if b.body == dom.NONE && is_blank(data) {
+            return
+        }
+        ensure_body(mut b)
+    }
+    let parent = current(b)
+    let last = b.doc.nodes[parent].last_child
+    if last != dom.NONE && b.doc.nodes[last].kind is .Text {
+        b.doc.nodes[last].data.push(data)
+        return
+    }
+    let node = b.doc.create_text(data.clone())
+    attach(mut b, parent, node)
+}
+
+/// Parses a whole document. Never fails: malformed input yields a tree.
+pub fn parse(src: str) -> dom.Document {
+    let b = Builder { doc: dom.Document.new(), open: [], root: dom.NONE, head: dom.NONE, body: dom.NONE }
+    let t = Tokenizer.new()
+    loop {
+        match t.next(src) {
+            .Eof => break,
+            .Doctype { .. } => {},
+            .Comment(data) => {
+                let parent = if b.open.is_empty() { 0 } else { current(b) }
+                let node = b.doc.create_comment(data.clone())
+                attach(mut b, parent, node)
+            },
+            .Text(data) => text(mut b, data),
+            .Start { name, attrs, self_closing } => start_tag(mut b, name, attrs, self_closing),
+            .End(name) => {
+                // `close` refuses to pop `html` and `body`.
+                close(mut b, name, "html", "html")
+            },
+        }
+    }
+    ensure_body(mut b)
+    let Builder { doc, .. } = b
+    doc
+}

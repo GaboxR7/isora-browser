@@ -1,0 +1,390 @@
+namespace css
+
+/// Selectors: type, `*`, `#id`, `.class`, attribute tests, the combinators
+/// descendant, `>`, `+`, `~`, and `:root`, `:empty`, `:first-child`,
+/// `:last-child`, `:only-child`, `:nth-child()`, `:link`, `:not()`, `:is()`,
+/// `:where()`. States such as `:hover` and pseudo-elements parse but never
+/// match. Anything else makes the whole list invalid.
+///
+/// `MAX_COMPOUNDS` bounds the matcher's recursion.
+pub const MAX_COMPOUNDS: u64 = 32
+
+@derive(Copy, Eq)
+pub enum Combinator {
+    Root
+    Descendant
+    Child
+    NextSibling
+    LaterSibling
+}
+
+@derive(Copy, Eq)
+pub enum SimpleKind {
+    Universal
+    Type
+    Id
+    Class
+    AttrExists
+    AttrEquals
+    AttrWord
+    AttrDash
+    AttrPrefix
+    AttrSuffix
+    AttrSubstring
+    PseudoRoot
+    PseudoEmpty
+    PseudoFirst
+    PseudoLast
+    PseudoOnly
+    PseudoLink
+    Nth
+    Not
+    Is
+    /// Pseudo-elements: they hold for the element that has them, and who asks
+    /// looks at `pseudo_element`.
+    Before
+    After
+    Placeholder
+    Marker
+    Never
+}
+
+pub struct Simple {
+    pub kind: SimpleKind
+    pub name: str
+    pub value: str
+    /// Arguments of `:not()` and `:is()`.
+    pub inner: Vec<Selector> = []
+    /// `:nth-child(step n + offset)`. Its `name` is `type` when only those with
+    /// the same tag count, and its `value` is `last` when from the end.
+    pub step: i64 = 0
+    pub offset: i64 = 0
+}
+
+pub struct Compound {
+    /// Relation to the compound on the left; `Root` for the first one.
+    pub combinator: Combinator
+    pub parts: Vec<Simple>
+}
+
+pub struct Selector {
+    pub compounds: Vec<Compound>
+    /// `ids * 2^32 + (classes, attributes, pseudo-classes) * 2^16 + types`.
+    pub specificity: u64
+}
+
+@derive(Copy)
+priv struct Cursor {
+    i: u64
+}
+
+priv fn delim(tokens: Vec<Token>, i: u64, to: u64, c: str) -> bool {
+    i < to && tokens[i].kind is .Delim && tokens[i].value == c
+}
+
+priv fn simple(kind: SimpleKind, move name: str) -> Simple {
+    Simple { kind: kind, name: name, value: "" }
+}
+
+priv fn pseudo(name: str) -> Option<SimpleKind> {
+    if name == "root" { return .Some(.PseudoRoot) }
+    if name == "empty" { return .Some(.PseudoEmpty) }
+    if name == "first-child" { return .Some(.PseudoFirst) }
+    if name == "last-child" { return .Some(.PseudoLast) }
+    if name == "only-child" { return .Some(.PseudoOnly) }
+    if name == "link" || name == "any-link" { return .Some(.PseudoLink) }
+    if name == "before" { return .Some(.Before) }
+    if name == "after" { return .Some(.After) }
+    if name == "placeholder" { return .Some(.Placeholder) }
+    for state in STATES.split(" ") {
+        if state == name {
+            return .Some(.Never)
+        }
+    }
+    .None
+}
+
+/// Valid selectors that never hold for a page at rest.
+const STATES: str = "hover focus active visited focus-within focus-visible target checked disabled first-line first-letter host fullscreen modal popover-open placeholder-shown autofill invalid user-invalid indeterminate"
+
+/// Reads `odd`, `even`, `3`, `2n`, `-n+3` and similar.
+priv fn nth(text: str) -> Option<Simple> {
+    let clean = ascii_lower(text).replace("+", "")
+    let out = simple(.Nth, "")
+    if clean == "odd" {
+        out.step = 2
+        out.offset = 1
+        return .Some(out)
+    }
+    if clean == "even" {
+        out.step = 2
+        return .Some(out)
+    }
+    let rest = clean.clone()
+    for i in 0..clean.len() {
+        if clean.byte(i) == 'n' {
+            let head: str = clean[0..i].clone()
+            out.step = if head.is_empty() { 1 } else if head == "-" { -1 } else { std.num.parse_i64(head) ?? 0 }
+            rest = clean[(i + 1)..clean.len()].clone()
+            break
+        }
+    }
+    if !rest.is_empty() {
+        out.offset = try { std.num.parse_i64(rest)? } catch {
+            std.Malformed { .. } => return .None,
+            std.Overflow { .. } => return .None,
+        }
+    }
+    .Some(out)
+}
+
+/// `:not(...)` and the other pseudo-classes with arguments.
+priv fn functional(tokens: Vec<Token>, mut c: Cursor, to: u64) -> Option<Simple> {
+    let name = ascii_lower(tokens[c.i].value)
+    let from = c.i + 1
+    let end = find_top(tokens, from, to, .CloseParen, .CloseParen)
+    if end >= to {
+        return .None
+    }
+    c.i = end + 1
+    if name == "nth-child" || name == "nth-of-type" || name == "nth-last-child" || name == "nth-last-of-type" {
+        let text = ""
+        for i in from..end {
+            if !(tokens[i].kind is .Whitespace) {
+                text.push(tokens[i].value)
+                text.push(tokens[i].unit)
+            }
+        }
+        let .Some(out) = nth(text) else { return .None }
+        if name.ends_with("type") { out.name = "type" }
+        if name.starts_with("nth-last") { out.value = "last" }
+        return .Some(out)
+    }
+    let exclude = name == "not"
+    if exclude || name == "is" || name == "where" || name == "matches" {
+        let .Some(list) = parse_selector_tokens(tokens, from, end) else { return .None }
+        let out = simple(if exclude { .Not } else { .Is }, name)
+        out.inner = list.clone()
+        return .Some(out)
+    }
+    // `:has()`, `:lang()` and others: valid, never matched.
+    .Some(simple(.Never, ""))
+}
+
+/// Parses `[name]` or `[name op value]` starting after the `[`.
+priv fn attribute(tokens: Vec<Token>, mut c: Cursor, to: u64) -> Option<Simple> {
+    let i = skip_space(tokens, c.i, to)
+    if i >= to || !(tokens[i].kind is .Ident) {
+        return .None
+    }
+    let name = ascii_lower(tokens[i].value)
+    i = skip_space(tokens, i + 1, to)
+    if i < to && tokens[i].kind is .CloseSquare {
+        c.i = i + 1
+        return .Some(simple(.AttrExists, name))
+    }
+    let kind: SimpleKind = .AttrEquals
+    if delim(tokens, i, to, "~") {
+        kind = .AttrWord
+    } else if delim(tokens, i, to, "|") {
+        kind = .AttrDash
+    } else if delim(tokens, i, to, "^") {
+        kind = .AttrPrefix
+    } else if delim(tokens, i, to, "$") {
+        kind = .AttrSuffix
+    } else if delim(tokens, i, to, "*") {
+        kind = .AttrSubstring
+    }
+    if !(kind is .AttrEquals) {
+        i += 1
+    }
+    if !delim(tokens, i, to, "=") {
+        return .None
+    }
+    i = skip_space(tokens, i + 1, to)
+    if i >= to || !(tokens[i].kind is .Ident || tokens[i].kind is .String) {
+        return .None
+    }
+    let value = tokens[i].value.clone()
+    i = skip_space(tokens, i + 1, to)
+    if i >= to || !(tokens[i].kind is .CloseSquare) {
+        return .None
+    }
+    c.i = i + 1
+    .Some(Simple { kind: kind, name: name, value: value })
+}
+
+priv fn compound(tokens: Vec<Token>, mut c: Cursor, to: u64) -> Option<Vec<Simple>> {
+    let parts: Vec<Simple> = []
+    if c.i < to && tokens[c.i].kind is .Ident {
+        parts.push(simple(.Type, ascii_lower(tokens[c.i].value)))
+        c.i += 1
+    } else if delim(tokens, c.i, to, "*") {
+        parts.push(simple(.Universal, ""))
+        c.i += 1
+    }
+    while c.i < to {
+        let kind = tokens[c.i].kind
+        if kind is .Hash {
+            parts.push(simple(.Id, tokens[c.i].value.clone()))
+            c.i += 1
+        } else if delim(tokens, c.i, to, ".") {
+            if c.i + 1 >= to || !(tokens[c.i + 1].kind is .Ident) {
+                return .None
+            }
+            parts.push(simple(.Class, tokens[c.i + 1].value.clone()))
+            c.i += 2
+        } else if kind is .OpenSquare {
+            c.i += 1
+            let .Some(a) = attribute(tokens, mut c, to) else { return .None }
+            parts.push(a.clone())
+        } else if kind is .Colon {
+            if c.i + 1 < to && tokens[c.i + 1].kind is .Colon {
+                // A pseudo-element, whatever its name.
+                c.i += 2
+                if c.i >= to || !(tokens[c.i].kind is .Ident || tokens[c.i].kind is .Function) {
+                    return .None
+                }
+                if tokens[c.i].kind is .Function {
+                    c.i = std.num.min(find_top(tokens, c.i + 1, to, .CloseParen, .CloseParen), to - 1)
+                }
+                let which: SimpleKind = if tokens[c.i].kind is .Ident && tokens[c.i].value == "before" { .Before } else if tokens[c.i].kind is .Ident && tokens[c.i].value == "after" { .After } else if tokens[c.i].kind is .Ident && (tokens[c.i].value == "placeholder" || tokens[c.i].value == "-webkit-input-placeholder") { .Placeholder } else if tokens[c.i].kind is .Ident && tokens[c.i].value == "marker" { .Marker } else { .Never }
+                c.i = std.num.min(c.i + 1, to)
+                parts.push(simple(which, ""))
+                continue
+            }
+            if c.i + 1 < to && tokens[c.i + 1].kind is .Function {
+                c.i += 1
+                let .Some(f) = functional(tokens, mut c, to) else { return .None }
+                parts.push(f.clone())
+                continue
+            }
+            if c.i + 1 >= to || !(tokens[c.i + 1].kind is .Ident) {
+                return .None
+            }
+            let word = ascii_lower(tokens[c.i + 1].value)
+            if word == "first-of-type" || word == "last-of-type" || word == "only-of-type" {
+                if word != "last-of-type" {
+                    let one = simple(.Nth, "type")
+                    one.offset = 1
+                    parts.push(one)
+                }
+                if word != "first-of-type" {
+                    let one = simple(.Nth, "type")
+                    one.offset = 1
+                    one.value = "last"
+                    parts.push(one)
+                }
+                c.i += 2
+                continue
+            }
+            let .Some(p) = pseudo(word) else { return .None }
+            parts.push(simple(p, ""))
+            c.i += 2
+        } else {
+            break
+        }
+    }
+    if parts.is_empty() {
+        return .None
+    }
+    .Some(parts)
+}
+
+priv fn specificity(compounds: Vec<Compound>) -> u64 {
+    let ids: u64 = 0
+    let classes: u64 = 0
+    let types: u64 = 0
+    for k in compounds {
+        for p in k.parts {
+            if p.kind is .Not || p.kind is .Is {
+                let best: u64 = 0
+                for s in p.inner {
+                    best = std.num.max(best, s.specificity)
+                }
+                if p.name != "where" {
+                    ids += best / 4294967296
+                    classes += best / 65536 % 65536
+                    types += best % 65536
+                }
+            } else if p.kind is .Id {
+                ids += 1
+            } else if p.kind is .Type {
+                types += 1
+            } else if !(p.kind is .Universal) {
+                classes += 1
+            }
+        }
+    }
+    std.num.min(ids, 65535) * 4294967296 + std.num.min(classes, 65535) * 65536 + std.num.min(types, 65535)
+}
+
+priv fn complex(tokens: Vec<Token>, from: u64, to: u64) -> Option<Selector> {
+    let c = Cursor { i: skip_space(tokens, from, to) }
+    let end = trim_end(tokens, c.i, to)
+    let compounds: Vec<Compound> = []
+    let combinator: Combinator = .Root
+    loop {
+        let .Some(parts) = compound(tokens, mut c, end) else { return .None }
+        compounds.push(Compound { combinator: combinator, parts: parts.clone() })
+        if compounds.len() > MAX_COMPOUNDS {
+            return .None
+        }
+        if c.i >= end {
+            break
+        }
+        let spaced = tokens[c.i].kind is .Whitespace
+        c.i = skip_space(tokens, c.i, end)
+        if delim(tokens, c.i, end, ">") {
+            combinator = .Child
+        } else if delim(tokens, c.i, end, "+") {
+            combinator = .NextSibling
+        } else if delim(tokens, c.i, end, "~") {
+            combinator = .LaterSibling
+        } else if spaced {
+            combinator = .Descendant
+        } else {
+            return .None
+        }
+        if !(combinator is .Descendant) {
+            c.i = skip_space(tokens, c.i + 1, end)
+        }
+    }
+    let weight = specificity(compounds)
+    .Some(Selector { compounds: compounds, specificity: weight })
+}
+
+priv fn parse_selector_tokens(tokens: Vec<Token>, from: u64, to: u64) -> Option<Vec<Selector>> {
+    let out: Vec<Selector> = []
+    let i = from
+    loop {
+        let comma = find_top(tokens, i, to, .Comma, .Comma)
+        let .Some(s) = complex(tokens, i, comma) else { return .None }
+        out.push(s.clone())
+        if comma >= to {
+            break
+        }
+        i = comma + 1
+    }
+    .Some(out)
+}
+
+/// `Before` or `After` if the selector is for generated content, `Never` if it
+/// names it where it cannot be, and `Universal` for an element.
+pub fn pseudo_element(sel: Selector) -> SimpleKind {
+    let found: SimpleKind = .Universal
+    for i in 0..sel.compounds.len() {
+        for p in sel.compounds[i].parts {
+            if p.kind is .Before || p.kind is .After || p.kind is .Placeholder || p.kind is .Marker {
+                found = if i + 1 == sel.compounds.len() { p.kind } else { .Never }
+            }
+        }
+    }
+    found
+}
+
+/// Parses a selector list, or `None` if any part of it is invalid.
+pub fn parse_selectors(src: str) -> Option<Vec<Selector>> {
+    let tokens = tokenize(src)
+    parse_selector_tokens(tokens, 0, tokens.len())
+}

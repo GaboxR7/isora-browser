@@ -1,0 +1,14 @@
+.blood/
+target/
+bin/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.obj
+*.jks
+*.keystore
+clave.txt
+password.txt
+*.apk
+*.so

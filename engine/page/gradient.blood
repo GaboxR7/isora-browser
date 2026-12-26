@@ -1,0 +1,167 @@
+// Reads the gradients of `background-image` into plain numbers, with their
+// colours worked out. What they look like is in gradient_color.blood.
+
+namespace page
+
+/// Where the words of `at` or `to` point: -1 left or top, 1 right or bottom.
+priv fn towards(words: Vec<str>, less: str, more: str) -> i64 {
+    for w in words {
+        if w == less { return -1 }
+        if w == more { return 1 }
+    }
+    0
+}
+
+/// `at` in a radial gradient: the place in one direction.
+priv fn center_of(words: Vec<str>, less: str, more: str, index: u64, u: Units) -> Len {
+    let side = towards(words, less, more)
+    if side < 0 { return ZERO }
+    if side > 0 { return Len { auto: false, px: 0, pct: 10000 } }
+    let n: u64 = 0
+    for w in words {
+        if length(w, u) is .Some(l) {
+            if n == index { return l }
+        }
+        n += 1
+    }
+    HALF
+}
+
+/// One stop, or two if it has two places: `|colour,placed,percent,pixels`.
+priv fn stop_of(text: str, current: u32, u: Units) -> str {
+    let words = split_top(text, ' ')
+    if words.is_empty() {
+        return ""
+    }
+    let .Some(c) = color(words[0], current) else { return "" }
+    let out = ""
+    for i in 1..words.len() {
+        if length(words[i], u) is .Some(l) {
+            out.push("|$c,1,${l.pct},${l.px}")
+        }
+    }
+    if out.is_empty() { "|$c,0,0,0" } else { out }
+}
+
+priv fn one_gradient(text: str, current: u32, u: Units) -> str {
+    let word = text.trim().clone()
+    let open: u64 = 0
+    while open < word.len() && word.byte(open) != '(' {
+        open += 1
+    }
+    if open >= word.len() || !word.ends_with(")") {
+        return ""
+    }
+    let name = lower(word[0..open].clone()).clone()
+    let again = name.starts_with("repeating-")
+    let radial = name.ends_with("radial-gradient")
+    if name.starts_with("-") || !(radial || name.ends_with("linear-gradient")) {
+        return ""
+    }
+    let args = split_top(word[open + 1..word.len() - 1], ',')
+    if args.is_empty() {
+        return ""
+    }
+    let head = split_top(args[0], ' ')
+    let first: u64 = 0
+    let shape = ""
+    let times: i64 = if again { 1 } else { 0 }
+    if head.is_empty() {
+        return ""
+    }
+    // Without a colour the first argument says the shape.
+    let plain = color(head[0], current) is .None
+    if plain { first = 1 }
+    if radial {
+        let circle = false
+        let mode: i64 = 0
+        let sizes: Vec<Len> = []
+        let places: Vec<str> = []
+        let after = false
+        if plain {
+            for w in head {
+                if w == "in" { break }
+                if w == "at" {
+                    after = true
+                } else if after {
+                    places.push(w.clone())
+                } else if w == "circle" {
+                    circle = true
+                } else if w == "closest-side" {
+                    mode = 1
+                } else if w == "closest-corner" {
+                    mode = 2
+                } else if w == "farthest-side" {
+                    mode = 3
+                } else if length(w, u) is .Some(l) {
+                    mode = 4
+                    sizes.push(l)
+                }
+            }
+        }
+        if sizes.len() == 1 { circle = true }
+        let rx = if sizes.is_empty() { ZERO } else { sizes[0] }
+        let ry = if sizes.len() > 1 { sizes[1] } else { rx }
+        let cx = center_of(places, "left", "right", 0, u)
+        let cy = center_of(places, "top", "bottom", 1, u)
+        let round: i64 = if circle { 1 } else { 0 }
+        shape = "1,$times,$round,$mode,${rx.pct},${rx.px},${ry.pct},${ry.px},${cx.pct},${cx.px},${cy.pct},${cy.px}"
+    } else {
+        // Thousandths of a degree, and the corner that it goes to.
+        let turn: i64 = 180000
+        let dx: i64 = 0
+        let dy: i64 = 0
+        if plain && head[0] == "to" {
+            dx = towards(head, "left", "right")
+            dy = towards(head, "top", "bottom")
+            turn = if dx > 0 { 90000 } else if dx < 0 { 270000 } else if dy < 0 { 0 } else { 180000 }
+            if dx == 0 || dy == 0 {
+                dx = 0
+                dy = 0
+            }
+        } else if plain && head[0] != "in" {
+            let .Some(a) = angle(head[0]) else { return "" }
+            turn = a
+        }
+        shape = "0,$times,$turn,$dx,$dy"
+    }
+    let stops: u64 = 0
+    for i in first..args.len() {
+        let one = stop_of(args[i], current, u)
+        if one.is_empty() {
+            // A hint between two colours, or something not known.
+            if length(args[i], u) is .None { return "" }
+            continue
+        }
+        stops += 1
+        shape.push(one)
+    }
+    if stops == 0 { "" } else { shape }
+}
+
+/// The gradients of a value, the first on top, one in each line. Those with a
+/// size of their own are left out.
+priv fn gradients(value: str, current: u32, u: Units) -> str {
+    let out = ""
+    if !value.contains("gradient(") {
+        return out
+    }
+    for layer in split_top(value, ',') {
+        let words = split_top(layer, ' ')
+        let sized = false
+        for w in words {
+            sized = sized || (w.contains("/") && !w.contains("("))
+        }
+        if sized { continue }
+        for w in words {
+            if w.contains("gradient(") {
+                let one = one_gradient(w, current, u)
+                if !one.is_empty() {
+                    if !out.is_empty() { out.push("\n") }
+                    out.push(one)
+                }
+            }
+        }
+    }
+    out
+}

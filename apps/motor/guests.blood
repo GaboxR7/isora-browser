@@ -1,0 +1,281 @@
+namespace motor
+
+// The extensions inside Chromium: that it has those that the folder of the user
+// says, on or off, and no more. `extensions.rs` has that folder and what comes
+// from the stores.
+
+/// The profile that the extensions are in, or 0. `let_go` has to follow.
+priv fn guests_profile(web: u64) -> u64 needs { Web } {
+    let profile = profile_of(cell_of(web, THE_PAGE))
+    let newer = face_of(profile, FACE_PROFILE7)
+    let_go(profile)
+    newer
+}
+
+priv fn for_checks(web: u64) -> u32 needs { Web } {
+    (cell_of(web, P_HOW) % 2).to_u32()
+}
+
+priv fn busy_more(web: u64) needs { Web } {
+    set_cell(web, P_BUSY, cell_of(web, P_BUSY) + 1)
+}
+
+/// Once nothing is under way, the first page may be asked for.
+priv fn busy_less(web: u64) needs { Web } {
+    let left = cell_of(web, P_BUSY) - 1
+    set_cell(web, P_BUSY, left)
+    if left == 0 && cell_of(web, P_CLOSED) == 0 {
+        set_cell(web, P_READY, 1)
+        if cell_of(web, P_FIRST) != 0 {
+            go_now(web, take_text(web, P_FIRST))
+        }
+    }
+}
+
+/// Makes Chromium have what the folder says: it is asked for when it starts and
+/// after each change.
+priv fn agree_on_guests(web: u64) needs { Web } {
+    busy_more(web)
+    let profile = guests_profile(web)
+    let heard = listener(web, ON_LIST, 0)
+    if profile == 0 || heard == 0 || !tell_it(profile, PROFILE7_LIST, heard) {
+        Web.note(wide("isora: no se pudo pedir la lista de extensiones"))
+        busy_less(web)
+    }
+    drop_listener(heard)
+    let_go(profile)
+}
+
+/// The name of each one in the folder and `si`, `no` or `fuera`: that one waits
+/// for Chromium to forget it.
+priv fn guests_kept(hidden: u32) -> Vec<Vec<str>> needs { Web } {
+    let bytes: Vec<u8> = []
+    room(mut bytes, 65536)
+    let n = Web.guests(hidden, mut bytes.items.slice_mut(0, 65536), 65536)
+    told_rows(text_of(bytes, n), 2)
+}
+
+/// What the folder says of one, or "".
+priv fn state_among(kept: Vec<Vec<str>>, id: str) -> str {
+    for k in kept {
+        if k[0] == id {
+            return k[1].clone()
+        }
+    }
+    ""
+}
+
+/// Compares what Chromium has with the folder.
+priv fn compare_guests(web: u64, list: u64) needs { Web } {
+    let hidden = for_checks(web)
+    let kept = guests_kept(hidden)
+    let there: Vec<Vec<str>> = []
+    let blocker = false
+    for i in 0..count_it(list, LIST_COUNT).to_u64() {
+        let out: Vec<u64> = [0]
+        if Web.call_one(list, LIST_ONE, i, mut out.items.slice_mut(0, 1), 0) < 0 || out[0] == 0 {
+            continue
+        }
+        let one = out[0]
+        let id = narrow(units_of(one, EXTENSION_ID))
+        let state = state_among(kept, id)
+        if state.is_empty() {
+            // The ad blocker that Isora used to bring.
+            if narrow(units_of(one, EXTENSION_NAME)).starts_with("Isora") {
+                blocker = true
+                change_guest(web, one, ON_OUT, 0, false)
+            }
+        } else if state == "fuera" {
+            no_goodbye(web)
+            change_guest(web, one, ON_OUT, keep_text(id), false)
+        } else if ask_it(one, EXTENSION_IS_ON) != (state == "si") {
+            change_guest(web, one, ON_TURNED, 0, state == "si")
+        }
+        there.push([id, state])
+        let_go(one)
+    }
+    if !blocker {
+        Web.guest_gone(hidden, std.bytes.of_str(""), 0)
+    }
+    for k in kept {
+        if !state_among(there, k[0]).is_empty() {
+            continue
+        }
+        if k[1] == "fuera" {
+            Web.guest_gone(hidden, std.bytes.of_str(k[0]), k[0].len())
+        } else if k[1] == "si" {
+            welcome_guest(web, k[0], false)
+        }
+    }
+}
+
+/// Takes one out, or turns it on or off. `number` has its name if the folder has
+/// to forget it.
+priv fn change_guest(web: u64, one: u64, kind: u64, number: u64, on: bool) needs { Web } {
+    busy_more(web)
+    let heard = listener(web, kind, number)
+    let done = heard != 0 && (if kind == ON_OUT { tell_it(one, EXTENSION_OUT, heard) } else { Web.call(one, EXTENSION_TURN, if on { 1 } else { 0 }, heard, 0) >= 0 })
+    if !done {
+        if number != 0 {
+            let _ = Web.give_back(number)
+        }
+        busy_less(web)
+    }
+    drop_listener(heard)
+}
+
+/// Gives Chromium one that is in the folder. If the user has just `asked` for it,
+/// `extensions.rs` says how it went.
+priv fn welcome_guest(web: u64, id: str, asked: bool) needs { Web } {
+    busy_more(web)
+    let profile = guests_profile(web)
+    let number = if asked { keep_text(id) } else { 0 }
+    let heard = listener(web, ON_IN, number)
+    let folder = "${data_folder(for_checks(web) == 1)}\\extensiones\\$id"
+    if profile == 0 || heard == 0 || Web.call_text(profile, PROFILE7_ADD, wide(folder), heard, 0) < 0 {
+        if number != 0 {
+            let _ = Web.give_back(number)
+            Web.guest_came(for_checks(web), cell_of(web, P_WINDOW), std.bytes.of_str(id), id.len(), 2)
+        }
+        busy_less(web)
+    }
+    drop_listener(heard)
+    let_go(profile)
+}
+
+/// What WebView2 answers to all that.
+priv fn hear_guests(web: u64, kind: u64, number: u64, ok: bool, b: u64) needs { Web } {
+    let id = if number != 0 { narrow(units_at(number)) } else { "" }
+    if number != 0 {
+        let _ = Web.give_back(number)
+    }
+    if kind == ON_LIST {
+        if ok && b != 0 && cell_of(web, P_CLOSED) == 0 {
+            compare_guests(web, b)
+        }
+    } else if kind == ON_OUT {
+        Web.guest_gone(for_checks(web), std.bytes.of_str(id), id.len())
+    } else if kind == ON_IN {
+        if !ok {
+            Web.note(wide("isora: Chromium no acepta una extensión"))
+        }
+        if number != 0 {
+            Web.guest_came(for_checks(web), cell_of(web, P_WINDOW), std.bytes.of_str(id), id.len(), if ok { 1 } else { 0 })
+        }
+    }
+    busy_less(web)
+}
+
+/// The version of the Chromium that Windows has, or "".
+priv fn chromium_version() -> str needs { Web } {
+    let out: Vec<u64> = [0]
+    if Web.version_of(0, mut out.items.slice_mut(0, 1)) < 0 || out[0] == 0 {
+        return ""
+    }
+    let said = narrow(units_at(out[0]))
+    Web.free(out[0])
+    said
+}
+
+// Some extensions open a page to say goodbye, and Chromium gives it a window of
+// its own: the first new one of the next seconds is closed.
+
+const GOODBYE_CLOCK: u64 = 7
+const GOODBYE_TIMES: u64 = 200
+/// The windows there were before, whose they are, and how many looks are left.
+const GOODBYE_BEFORE: u32 = 0
+const GOODBYE_OF: u32 = 1
+const GOODBYE_LEFT: u32 = 2
+
+/// The windows that Chromium has made for itself, outside of Isora.
+priv fn windows_of(process: u64) -> Vec<u64> needs { Web } {
+    let out: Vec<u64> = []
+    let class = wide("Chrome_WidgetWin_1")
+    let last: u64 = 0
+    loop {
+        last = Web.seek(0, last, class, 0)
+        if last == 0 {
+            break
+        }
+        let of: Vec<u32> = [0]
+        let _ = Web.owner(last, mut of.items.slice_mut(0, 1))
+        if of[0].to_u64() == process && Web.visible(last) != 0 {
+            out.push(last)
+        }
+    }
+    out
+}
+
+priv fn no_goodbye(web: u64) needs { Web } {
+    let process = count_it(cell_of(web, THE_PAGE), PAGE_PROCESS).to_u64()
+    if process == 0 {
+        return
+    }
+    end_goodbye(web)
+    let known = new_cells(3)
+    if known == 0 {
+        return
+    }
+    set_cell(known, GOODBYE_OF, process)
+    set_cell(known, GOODBYE_LEFT, GOODBYE_TIMES)
+    for w in windows_of(process) {
+        let _ = put_last(known, GOODBYE_BEFORE, [w])
+    }
+    set_cell(web, P_GOODBYE, known)
+    let _ = Web.clock(cell_of(web, THE_SHELL), GOODBYE_CLOCK, 20, 0)
+}
+
+priv fn look_for_goodbye(web: u64) needs { Web } {
+    let known = cell_of(web, P_GOODBYE)
+    let left = cell_of(known, GOODBYE_LEFT)
+    if known == 0 || left == 0 {
+        end_goodbye(web)
+        return
+    }
+    set_cell(known, GOODBYE_LEFT, left - 1)
+    for w in windows_of(cell_of(known, GOODBYE_OF)) {
+        let before = cell_of(known, GOODBYE_BEFORE)
+        while before != 0 && cell_of(before, 1) != w {
+            before = cell_of(before, 0)
+        }
+        if before == 0 {
+            let _ = Web.show_later(w, 0)
+            // `WM_CLOSE`.
+            let _ = Web.post(w, 0x10, 0, 0)
+            end_goodbye(web)
+            return
+        }
+    }
+}
+
+priv fn end_goodbye(web: u64) needs { Web } {
+    let known = take_cell(web, P_GOODBYE)
+    if known == 0 {
+        return
+    }
+    let _ = Web.stop_clock(cell_of(web, THE_SHELL), GOODBYE_CLOCK)
+    loop {
+        let node = take_first(known, GOODBYE_BEFORE)
+        if node == 0 { break }
+        let _ = Web.give_back(node)
+    }
+    let _ = Web.give_back(known)
+}
+
+test "what the folder says of an extension" {
+    let kept = told_rows("abc\tsi\ndef\tfuera\n", 2)
+    assert kept.len() == 2 && state_among(kept, "def") == "fuera" && state_among(kept, "x") == ""
+}
+
+test "the first page waits until nothing is under way" {
+    provide { Web } {
+        let web = new_cells(P_CELLS)
+        busy_more(web)
+        busy_more(web)
+        busy_less(web)
+        assert cell_of(web, P_READY) == 0
+        busy_less(web)
+        assert cell_of(web, P_READY) == 1
+        let _ = Web.give_back(web)
+    }
+}

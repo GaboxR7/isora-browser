@@ -1,0 +1,86 @@
+namespace html
+
+priv fn tree(src: str) -> str {
+    let d = html.parse(src)
+    d.outline(0)
+}
+
+test "implied html, head and body" {
+    assert tree("") == "#doc(html(head,body))"
+    assert tree("hi") == "#doc(html(head,body('hi')))"
+    assert tree("<!DOCTYPE html><title>T</title><p>x") == "#doc(html(head(title('T')),body(p('x'))))"
+}
+
+test "implied end tags and stray end tags" {
+    assert tree("<p>a<p>b") == "#doc(html(head,body(p('a'),p('b'))))"
+    assert tree("<ul><li>a<li>b</ul>c") == "#doc(html(head,body(ul(li('a'),li('b')),'c')))"
+    assert tree("<ul><li><ul><li>a</ul><li>b</ul>") == "#doc(html(head,body(ul(li(ul(li('a'))),li('b')))))"
+    assert tree("a</div></body></html>b") == "#doc(html(head,body('ab')))"
+}
+
+test "void elements and self-closing syntax" {
+    assert tree("<br><img src=a.png>t") == "#doc(html(head,body(br,img,'t')))"
+    assert tree("<div/>x") == "#doc(html(head,body(div('x'))))"
+}
+
+test "attributes: quoting, case, duplicates, references" {
+    let d = html.parse("<A HREF='x?a=1&amp;b=2' data-n=7 hidden id=a id=b>l</a>")
+    let a = d.query(0, "a") ?? 0
+    assert d.attr(a, "href") == .Some("x?a=1&b=2")
+    assert d.attr(a, "data-n") == .Some("7")
+    assert d.attr(a, "hidden") == .Some("")
+    assert d.attr(a, "id") == .Some("a")
+}
+
+test "character references" {
+    let d = html.parse("&lt;b&gt; &#65;&#x42; &bogus; & &#99999999999999999999;")
+    assert d.text_content(0) == "<b> AB &bogus; & �"
+}
+
+test "raw text and rcdata" {
+    let d = html.parse("<script>if (a<b) x = '</p>'</SCRIPT><textarea>&lt;</textarea>")
+    let s = d.query(0, "script") ?? 0
+    assert d.text_content(s) == "if (a<b) x = '</p>'"
+    let area = d.query(0, "textarea") ?? 0
+    assert d.text_content(area) == "<"
+}
+
+test "text that only looks like markup" {
+    assert html.parse("1 < 2 </ 3").text_content(0) == "1 < 2 "
+    assert html.parse("a<").text_content(0) == "a<"
+}
+
+test "truncated input never traps" {
+    let src = "<!DOCTYPE html><!-- c --><div a='1' b=\"2\">é &amp; </div><script>x</script>"
+    let parsed: u64 = 0
+    for n in 0..src.len() {
+        if src.is_char_boundary(n) {
+            let d = html.parse(src[0..n])
+            assert d.query(0, "body") is .Some(_)
+            parsed += 1
+        }
+    }
+    // Every byte offset except the one inside the two-byte letter.
+    assert parsed == src.len() - 1
+}
+
+test "random markup soup never traps" (seed: u64) {
+    let pieces: Vec<str> = ["<", ">", "/", "!", "-", "=", "\"", "'", "&", "#", "x", ";", " ", "p", "li", "td", "script", "body", "é", "?"]
+    let state: u64 = seed + 1
+    let src = ""
+    for _ in 0..200 {
+        state = (state * 1103515245 + 12345) % 2147483648
+        src.push(pieces[(state / 65536) % pieces.len()])
+    }
+    let d = html.parse(src)
+    assert d.query(0, "body") is .Some(_)
+}
+
+test "nesting is bounded" {
+    let src = ""
+    for _ in 0..2000 {
+        src.push("<div>")
+    }
+    let d = html.parse(src)
+    assert d.query_all(0, "div").len() == 2000
+}

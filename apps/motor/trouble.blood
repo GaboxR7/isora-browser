@@ -1,0 +1,115 @@
+namespace motor
+
+// What is shown when Chromium cannot reach a page: ours, in place of the one with
+// the name and the colours of Edge. Only for failures of the network. Warnings
+// about certificates and dangerous sites are Chromium's, untouched.
+
+const SAY_OFF: str = "No hay conexión a Internet. Revisa el cable o el Wi-Fi."
+const SAY_NOBODY: str = "No existe {0}, o no hay conexión. Revisa que la dirección esté bien escrita."
+const SAY_LATE: str = "{0} tardó demasiado en responder."
+const SAY_CLOSED: str = "{0} no acepta la conexión. Puede estar apagado o con problemas."
+const SAY_CUT: str = "{0} cortó la conexión."
+const SAY_STRANGE: str = "{0} respondió algo que no se entiende."
+const SAY_LOOPS: str = "{0} manda de una dirección a otra sin terminar nunca."
+
+/// How the codes that we explain begin, and what we say. WebView2 says "aborted"
+/// for nearly everything, so the code is taken from Chromium's page. With any
+/// other code that page stays.
+priv fn reasons() -> Vec<Vec<str>> {
+    [
+        ["DNS_PROBE_FINISHED_NO_INTERNET", SAY_OFF],
+        ["ERR_INTERNET_DISCONNECTED", SAY_OFF],
+        ["DNS_PROBE_", SAY_NOBODY],
+        ["ERR_NAME_NOT_RESOLVED", SAY_NOBODY],
+        ["ERR_NAME_RESOLUTION_FAILED", SAY_NOBODY],
+        ["ERR_CONNECTION_TIMED_OUT", SAY_LATE],
+        ["ERR_TIMED_OUT", SAY_LATE],
+        ["ERR_CONNECTION_REFUSED", SAY_CLOSED],
+        ["ERR_CONNECTION_FAILED", SAY_CLOSED],
+        ["ERR_ADDRESS_UNREACHABLE", SAY_CLOSED],
+        ["ERR_CONNECTION_RESET", SAY_CUT],
+        ["ERR_CONNECTION_CLOSED", SAY_CUT],
+        ["ERR_CONNECTION_ABORTED", SAY_CUT],
+        ["ERR_NETWORK_CHANGED", SAY_CUT],
+        ["ERR_EMPTY_RESPONSE", SAY_CUT],
+        ["ERR_TOO_MANY_REDIRECTS", SAY_LOOPS],
+        ["ERR_INVALID_HTTP_RESPONSE", SAY_STRANGE],
+        ["ERR_RESPONSE_HEADERS_", SAY_STRANGE],
+    ]
+}
+
+/// Writes it with the functions of the page, never as markup: the name of the
+/// server comes from outside. The words follow.
+const EXPLAIN: str = "(([title, again, known]) => { if (!location.href.startsWith('chrome-error:')) return; const make = (tag, style, inside) => { const e = document.createElement(tag); e.style.cssText = style; if (typeof inside === 'string') e.textContent = inside; else if (inside) e.append(...inside); return e }; let tries = 0; const look = () => { const code = document.body?.innerText.match(/\\b(ERR|DNS)_[A-Z0-9_]+/)?.[0]; if (!code) { if (++tries < 20) setTimeout(look, 50); return } const text = known.find(([start]) => code.startsWith(start))?.[1]; if (!text) return; const button = make('button', 'background:#e5323a;color:#fff;border:0;border-radius:8px;padding:10px 22px;font:15px \"Segoe UI\",sans-serif;cursor:pointer', again); button.onclick = () => location.reload(); const box = make('div', 'box-sizing:border-box;width:560px;max-width:calc(100% - 40px);margin:150px auto 0;padding:34px 40px 30px;background:#151517;border:1px solid #242427;border-radius:12px;text-align:center', [ make('h2', 'font-size:24px;font-weight:600;margin:0 0 14px', title), make('p', 'color:#aba5a1;margin:0 0 24px;line-height:24px;overflow-wrap:anywhere', text), button, make('p', 'color:#6f696d;font-size:11px;margin:22px 0 0', code)]); const body = make('body', 'margin:0;background:#0a0a0b;color:#f5f0ec;font:16px \"Segoe UI\",sans-serif', [box]); document.documentElement.style.cssText = 'background:#0a0a0b;color-scheme:dark'; document.head?.replaceChildren(); document.documentElement.replaceChild(body, document.body); }; look(); })("
+
+/// A text as JavaScript writes it, that cannot leave its quotes.
+priv fn quoted(text: str) -> str {
+    let out = "\""
+    for c in text.chars() {
+        if c == 34 || c == 92 {
+            out.push("\\")
+        }
+        if c < 32 || c == 60 || c == 0x2028 || c == 0x2029 {
+            out.push(" ")
+        } else {
+            out.push(text_of_letter(c))
+        }
+    }
+    out.push("\"")
+    out
+}
+
+priv fn text_of_letter(c: u32) -> str {
+    let units: Vec<u16> = []
+    if c < 0x10000 { units.push(c.to_u16()) } else {
+        units.push((0xD800 + (c - 0x10000) / 1024).to_u16())
+        units.push((0xDC00 + (c - 0x10000) % 1024).to_u16())
+    }
+    units.push(0)
+    narrow(units)
+}
+
+/// The server of an address, without `www.`.
+priv fn server_of(url: str) -> str {
+    let rest = if url.contains("://") { url.split("://")[1].clone() } else { url.clone() }
+    for end in ["/", "?", "#", ":"] {
+        rest = rest.split(end)[0].clone()
+    }
+    if rest.starts_with("www.") { rest[4..rest.len()].clone() } else { rest }
+}
+
+priv fn said_word(text: str) -> str needs { Web } {
+    let bytes: Vec<u8> = []
+    room(mut bytes, 1024)
+    let n = Web.word(std.bytes.of_str(text), text.len(), 0, mut bytes.items.slice_mut(0, 1024), 1024)
+    if n > 1024 { text.clone() } else { text_of(bytes, n) }
+}
+
+/// Looks at how a page ended.
+priv fn explain(page: u64, args: u64) needs { Web } {
+    // 14 is that somebody stopped it.
+    if ask_it(args, END_FINE) || count_it(args, END_ERROR) == 14 {
+        return
+    }
+    let host = server_of(narrow(units_of(page, PAGE_SOURCE)))
+    let known = ""
+    for one in reasons() {
+        if !known.is_empty() { known.push(",") }
+        known.push("[${quoted(one[0])},${quoted(said_word(one[1]).replace("{0}", host))}]")
+    }
+    let script = "$EXPLAIN[${quoted(said_word("No se pudo abrir la página"))},${quoted(said_word("Volver a intentar"))},[$known]])"
+    let _ = Web.call_text(page, PAGE_SCRIPT, wide(script), 0, 0)
+}
+
+test "warnings are left to Chromium" {
+    for code in ["ERR_CERT_DATE_INVALID", "ERR_CERT_AUTHORITY_INVALID", "ERR_SSL_PROTOCOL_ERROR", "ERR_BLOCKED_BY_CLIENT", "ERR_ABORTED", "ERR_HTTP_RESPONSE_CODE_FAILURE"] {
+        for one in reasons() {
+            assert !code.starts_with(one[0])
+        }
+    }
+}
+
+test "a name cannot leave its quotes" {
+    assert quoted("x\"]); alert(1)\\ <ñ") == "\"x\\\"]); alert(1)\\\\  ñ\""
+    assert server_of("https://www.a.es:8080/x?y") == "a.es" && server_of("a.es/b") == "a.es"
+}

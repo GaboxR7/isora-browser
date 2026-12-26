@@ -1,0 +1,633 @@
+namespace motor
+
+/// Drawing with Windows' own GDI: no GPU and no other library. Every handle
+/// is a number; 0 means failure.
+pub extern service Gdi {
+    fn create_dc(like: u64) -> u64 = "CreateCompatibleDC";
+    fn delete_dc(dc: u64) -> i32 = "DeleteDC";
+    fn select(dc: u64, object: u64) -> u64 = "SelectObject";
+    fn delete(object: u64) -> i32 = "DeleteObject";
+    fn stock(index: i32) -> u64 = "GetStockObject";
+    fn font(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32, strike: u32, charset: u32, precision: u32, clip: u32, quality: u32, pitch: u32, @ptr face: [u16]) -> u64 = "CreateFontW";
+    fn char_widths(dc: u64, first: u32, last: u32, @ptr mut out: [i32]) -> i32 = "GetCharWidth32W";
+    fn glyphs(dc: u64, @ptr text: [u16], count: i32, @ptr mut out: [u16], flags: u32) -> u32 = "GetGlyphIndicesW";
+    fn to_pixels(dc: u64, @ptr mut points: [i32], count: i32) -> i32 = "LPtoDP";
+    fn seen(dc: u64, @ptr mut box: [i32]) -> i32 = "GetClipBox";
+    fn fill_box(dc: u64, @ptr box: [i32], brush: u64) -> i32 = "FillRect";
+    fn round_region(x0: i32, y0: i32, x1: i32, y1: i32, w: i32, h: i32) -> u64 = "CreateRoundRectRgn";
+    fn clip_region(dc: u64, shape: u64, mode: i32) -> i32 = "ExtSelectClipRgn";
+    fn clip_out(dc: u64, x0: i32, y0: i32, x1: i32, y1: i32) -> i32 = "ExcludeClipRect";
+    fn graphics(dc: u64, mode: i32) -> i32 = "SetGraphicsMode";
+    fn turn_to(dc: u64, @ptr matrix: [f32]) -> i32 = "SetWorldTransform";
+    fn turn_by(dc: u64, matrix: u64, mode: u32) -> i32 = "ModifyWorldTransform";
+    fn set_pixels(dc: u64, bitmap: u64, start: u32, lines: u32, @ptr bits: [u32], @ptr info: [u32], usage: u32) -> i32 = "SetDIBits";
+    fn metrics(font: u64, @ptr mut out: [i32]) = "bb_font_metrics";
+    fn extent(dc: u64, @ptr text: [u16], count: i32, @ptr mut size: [i32]) -> i32 = "GetTextExtentPoint32W";
+    fn text(dc: u64, x: i32, y: i32, options: u32, @ptr rect: [i32], @ptr text: [u16], count: u32, advances: u64) -> i32 = "ExtTextOutW";
+    fn text_color(dc: u64, color: u32) -> u32 = "SetTextColor";
+    fn back_color(dc: u64, color: u32) -> u32 = "SetBkColor";
+    fn back_mode(dc: u64, mode: i32) -> i32 = "SetBkMode";
+    fn text_align(dc: u64, mode: u32) -> u32 = "SetTextAlign";
+    fn dib(dc: u64, @ptr info: [u32], usage: u32, mut bits: u64, section: u64, offset: u32) -> u64 = "CreateDIBSection";
+    fn set_bits(dc: u64, bitmap: u64, start: u32, lines: u32, @ptr bits: [u8], @ptr info: [u32], usage: u32) -> i32 = "SetDIBits";
+    fn get_bits(dc: u64, bitmap: u64, start: u32, lines: u32, @ptr mut bits: [u8], @ptr mut info: [u32], usage: u32) -> i32 = "GetDIBits";
+    fn blend(dc: u64, x: i32, y: i32, w: i32, h: i32, source: u64, sx: i32, sy: i32, sw: i32, sh: i32, function: u32) -> i32 = "GdiAlphaBlend";
+    fn stretch(dc: u64, x: i32, y: i32, w: i32, h: i32, source: u64, sx: i32, sy: i32, sw: i32, sh: i32, operation: u32) -> i32 = "StretchBlt";
+    fn stretch_mode(dc: u64, mode: i32) -> i32 = "SetStretchBltMode";
+    fn save(dc: u64) -> i32 = "SaveDC";
+    fn restore(dc: u64, state: i32) -> i32 = "RestoreDC";
+    fn clip(dc: u64, x0: i32, y0: i32, x1: i32, y1: i32) -> i32 = "IntersectClipRect";
+    fn brush_color(dc: u64, color: u32) -> u32 = "SetDCBrushColor";
+    fn show(dc: u64, x: i32, y: i32, w: u32, h: u32, sx: i32, sy: i32, start: u32, lines: u32, @ptr bits: [u8], @ptr info: [u32], usage: u32) -> i32 = "SetDIBitsToDevice";
+    fn copy(dc: u64, x: i32, y: i32, w: i32, h: i32, source: u64, sx: i32, sy: i32, operation: u32) -> i32 = "BitBlt";
+    fn spaced(dc: u64, x: i32, y: i32, options: u32, @ptr rect: [i32], @ptr text: [u16], count: u32, @ptr advances: [i32]) -> i32 = "ExtTextOutW";
+    /// Smoother than `spaced`, or 0 if that has to do it.
+    fn smooth(dc: u64, @ptr text: [u16], @ptr advances: [i32], count: u64, x: i32, y: i32) -> i32 = "bb_letters";
+    fn steps(dc: u64, @ptr text: [u16], count: i32, limit: i32, fit: u64, @ptr mut ends: [i32], @ptr mut size: [i32]) -> i32 = "GetTextExtentExPointW";
+    fn map_mode(dc: u64, mode: i32) -> i32 = "SetMapMode";
+    fn from(dc: u64, x: i32, y: i32, old: u64) -> i32 = "SetWindowExtEx";
+    fn into(dc: u64, x: i32, y: i32, old: u64) -> i32 = "SetViewportExtEx";
+    fn flush() -> i32 = "GdiFlush";
+    fn logo(dc: u64, x: i32, y: i32, size: i32) = "bb_logo";
+    fn emblem(dc: u64, x: i32, y: i32, w: i32) = "bb_emblem";
+    fn word(@ptr text: [u8], len: u64, page: u32, @ptr mut out: [u8], cap: u64) -> u64 = "bb_word";
+}
+
+const BASELINE: u32 = 24
+const OPAQUE: u32 = 2
+const COPY: u32 = 0x00CC0020
+
+/// A `BITMAPINFO` for 32-bit pixels, first row on top.
+priv fn info(w: i64, h: i64) -> Vec<u32> {
+    [40, w.to_u32(), (0 - h).to_u32(), 1 + 32 * 65536, 0, 0, 0, 0, 0, 0, 0]
+}
+
+/// Copies premultiplied BGRA pixels into a new bitmap.
+pub fn bitmap_of(pixels: [u8], w: i64, h: i64) -> u64 needs { Gdi } {
+    let head = info(w, h)
+    let bits: u64 = 0
+    let bitmap = Gdi.dib(0, head, 0, mut bits, 0, 0)
+    if bitmap != 0 {
+        let dc = Gdi.create_dc(0)
+        let _ = Gdi.set_bits(dc, bitmap, 0, h.to_u32(), pixels, head, 0)
+        let _ = Gdi.delete_dc(dc)
+    }
+    bitmap
+}
+
+/// An empty bitmap to draw on.
+pub fn canvas(w: i64, h: i64) -> u64 needs { Gdi } {
+    let bits: u64 = 0
+    Gdi.dib(0, info(w, h), 0, mut bits, 0, 0)
+}
+
+/// Makes every later drawing on `dc` bigger, for a screen of `dpi` dots per inch.
+pub fn magnify(dc: u64, dpi: i64) needs { Gdi } {
+    let _ = Gdi.map_mode(dc, 8)
+    let _ = Gdi.from(dc, 96, 96, 0)
+    let _ = Gdi.into(dc, dpi.to_i32(), dpi.to_i32(), 0)
+}
+
+/// Writes text whose letters go exactly where they were measured, also on
+/// scaled screens, where Windows would give them slightly other widths.
+/// `plain` is a DC without scale, to measure with.
+priv fn letters(dc: u64, plain: u64, font: u64, text: str, x: i64, y: i64) needs { Gdi } {
+    let _ = letters_of(dc, plain, font, wide(text), x, y)
+}
+
+/// The same with letters that end in 0. Returns their width.
+priv fn letters_of(dc: u64, plain: u64, font: u64, chars: Vec<u16>, x: i64, y: i64) -> i64 needs { Gdi } {
+    let n = chars.len() - 1
+    if n == 0 {
+        return 0
+    }
+    let steps: Vec<i32> = []
+    for _ in 0..n {
+        steps.push(0)
+    }
+    let size: Vec<i32> = [0, 0]
+    let old = Gdi.select(plain, font)
+    let _ = Gdi.steps(plain, chars, n.to_i32(), 0, 0, mut steps.items.slice_mut(0, n), mut size.items.slice_mut(0, 2))
+    let _ = Gdi.select(plain, old)
+    // From where each letter ends to how wide it is.
+    let i = n
+    while i > 1 {
+        i -= 1
+        steps[i] = steps[i] - steps[i - 1]
+    }
+    let none: Vec<i32> = [0, 0, 0, 0]
+    if Gdi.smooth(dc, chars, steps, n, point(x), point(y)) == 0 {
+        let _ = Gdi.spaced(dc, point(x), point(y), 0, none, chars, n.to_u32(), steps)
+    }
+    size[0].to_i64()
+}
+
+/// A stretch of text that goes with one font.
+priv struct Stretch {
+    chars: Vec<u16>
+    /// The font of the page lacks these letters.
+    other: bool
+}
+
+/// Splits a text by who has its letters: the font of the page or the usual
+/// one. Icons that neither has are left out.
+priv fn stretches(plain: u64, handle: u64, web: bool, chars: Vec<u16>) -> Vec<Stretch> needs { Gdi } {
+    let n = chars.len() - 1
+    let marks: Vec<u16> = []
+    for _ in 0..n {
+        marks.push(0)
+    }
+    if web && n > 0 {
+        let old = Gdi.select(plain, handle)
+        let _ = Gdi.glyphs(plain, chars, n.to_i32(), mut marks.items.slice_mut(0, n), 1)
+        let _ = Gdi.select(plain, old)
+    }
+    let out: Vec<Stretch> = []
+    for i in 0..n {
+        let c = chars[i]
+        let other = !web || marks[i] == 0xFFFF
+        if other && c >= 0xE000 && c <= 0xF8FF {
+            continue
+        }
+        let last = out.len()
+        if last == 0 || out[last - 1].other != other {
+            out.push(Stretch { chars: [], other: other })
+            last += 1
+        }
+        out[last - 1].chars.push(c)
+    }
+    for i in 0..out.len() {
+        out[i].chars.push(0)
+    }
+    out
+}
+
+/// The usual font that stands in for one of the page.
+priv fn usual(f: page.Font) -> page.Font {
+    let out = f
+    out.web = 0
+    if f.family is .Symbols { out.family = .System }
+    out
+}
+
+/// Whether a font may lack usual letters.
+priv fn partial(f: page.Font) -> bool {
+    f.web != 0 || f.family is .Symbols
+}
+
+/// Writes one line with any font. `icons` picks Windows' icon font.
+pub fn label(dc: u64, text: str, x: i64, y: i64, size: i64, color: u32, icons: bool) needs { Gdi } {
+    let font = Gdi.font((0 - size).to_i32(), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide(if icons { "Segoe Fluent Icons" } else { "Segoe UI" }))
+    let old = Gdi.select(dc, font)
+    let _ = Gdi.back_mode(dc, 1)
+    let _ = Gdi.text_align(dc, BASELINE)
+    let _ = Gdi.text_color(dc, native(color))
+    let plain = Gdi.create_dc(0)
+    letters(dc, plain, font, text, x, y)
+    let _ = Gdi.delete_dc(plain)
+    let _ = Gdi.select(dc, old)
+    let _ = Gdi.delete(font)
+}
+
+/// Width of `label` text.
+pub fn label_width(text: str, size: i64) -> i64 needs { Gdi } {
+    let out: Vec<i32> = [0, 0]
+    let dc = Gdi.create_dc(0)
+    let font = Gdi.font((0 - size).to_i32(), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI"))
+    let old = Gdi.select(dc, font)
+    let chars = wide(text)
+    let _ = Gdi.extent(dc, chars, (chars.len() - 1).to_i32(), mut out.items.slice_mut(0, 2))
+    let _ = Gdi.select(dc, old)
+    let _ = Gdi.delete(font)
+    let _ = Gdi.delete_dc(dc)
+    out[0].to_i64()
+}
+
+/// A box with smooth round corners.
+pub fn pill(dc: u64, color: u32, x: i64, y: i64, w: i64, h: i64, radius: i64) needs { Gdi } {
+    // Not a place, so it is not kept within those of the screen.
+    draw_shape(dc, color, point(x), point(y), point(w), point(h), radius, 0)
+}
+
+/// The outline of such a box.
+pub fn ring(dc: u64, color: u32, x: i64, y: i64, w: i64, h: i64, radius: i64, edge: i64) needs { Gdi } {
+    draw_shape(dc, color, point(x), point(y), point(w), point(h), radius, point(edge))
+}
+
+/// The start page behind its links: the logo on black.
+priv fn draw_start(dc: u64, w: i64, h: i64, scroll: i64, top: i64) needs { Gdi } {
+    fill(dc, 0xFF0A0A0B, 0, top, w, h)
+    Gdi.emblem(dc, point(w / 2 - 105), point(top + 84 - scroll), 210)
+    let name = "B R O W S E R"
+    label(dc, name, (w - label_width(name, 10)) / 2, top + 232 - scroll, 10, 0xFF8A8582, false)
+}
+/// Height of the strip with the controls of a video.
+pub const CONTROLS: i64 = 36
+
+pub fn draw_video(dc: u64, v: Video, x: i64, y: i64, w: i64, h: i64, poster: bool) needs { Gdi } {
+    if v.shown && v.box_w == w && v.box_h == h {
+        let _ = Gdi.show(dc, point(x), point(y), v.w.to_u32(), v.h.to_u32(), 0, 0, 0, v.h.to_u32(), v.pixels, info(v.w, v.h), 0)
+    } else if !poster {
+        fill(dc, 0xFF000000, x, y, w, h)
+    }
+    if w < 120 || h < 80 {
+        return
+    }
+    if !v.playing {
+        pill(dc, 0xFF111112, x + w / 2 - 34, y + h / 2 - 34, 68, 68, 34)
+        label(dc, "\u{E768}", x + w / 2 - 13, y + h / 2 + 14, 28, 0xFFFFFFFF, true)
+    }
+    if v.failed {
+        label(dc, word("No se pudo reproducir este video"), x + 14, y + h - 12, 15, 0xFFFFFFFF, false)
+    } else if v.outside {
+        label(dc, word("Haz clic para verlo"), x + 14, y + h - 12, 15, 0xFFFFFFFF, false)
+    } else if v.handle != 0 {
+        let top = y + h - CONTROLS
+        fill(dc, 0xFF111112, x, top, w, CONTROLS)
+        label(dc, if v.playing { "\u{E769}" } else { "\u{E768}" }, x + 12, top + 25, 16, 0xFFFFFFFF, true)
+        label(dc, if v.muted { "\u{E74F}" } else { "\u{E767}" }, x + w - 28, top + 25, 16, 0xFFFFFFFF, true)
+        let text = if v.length > 0 { "${clock(v.time)} / ${clock(v.length)}" } else { clock(v.time) }
+        label(dc, text, x + 40, top + 24, 13, 0xFFFFFFFF, false)
+        let bar = seek_bar(w)
+        if bar.x1 > bar.x0 && v.length > 0 {
+            pill(dc, 0xFF4A4A4D, x + bar.x0, top + 16, bar.x1 - bar.x0, 4, 2)
+            pill(dc, 0xFFE5323A, x + bar.x0, top + 16, (bar.x1 - bar.x0) * std.num.min(v.time, v.length) / v.length, 4, 2)
+        }
+    }
+}
+
+/// Where the progress bar goes in a video `w` pixels wide.
+pub fn seek_bar(w: i64) -> page.Rect {
+    page.Rect { x0: 160, y0: 0, x1: std.num.max(w - 40, 160), y1: CONTROLS }
+}
+
+priv fn make_font(f: page.Font) -> u64 needs { Gdi } {
+    let face = match f.family {
+        .Sans => "Arial",
+        .System => "Segoe UI",
+        .Serif => "Times New Roman",
+        .Mono => "Consolas",
+        .Courier => "Courier New",
+        .Georgia => "Georgia",
+        .Verdana => "Verdana",
+        .Tahoma => "Tahoma",
+        .Trebuchet => "Trebuchet MS",
+        .Calibri => "Calibri",
+        .Cambria => "Cambria",
+        .Symbols => "Segoe Fluent Icons",
+    }
+    let name: str = if f.web != 0 { "Isora${f.web}" } else { face.clone() }
+    Gdi.font((0 - f.size).to_i32(), 0, 0, 0, if f.bold { 700 } else { 400 }, if f.italic { 1 } else { 0 }, 0, 0, 1, 0, 0, 5, 0, wide(name))
+}
+
+/// Measures with the same fonts that `paint` draws with.
+pub layer GdiFonts: page.Fonts needs { Gdi } {
+    fn widths(font: page.Font) -> Vec<i64> {
+        let raw: Vec<i32> = []
+        for _ in 0..384u64 {
+            raw.push(0)
+        }
+        let dc = Gdi.create_dc(0)
+        let handle = make_font(font)
+        let old = Gdi.select(dc, handle)
+        let _ = Gdi.char_widths(dc, 0, 383, mut raw.items.slice_mut(0, 384))
+        let _ = Gdi.select(dc, old)
+        if font.web != 0 {
+            // Letters that it lacks are as wide as in the usual font.
+            let all: Vec<u16> = []
+            let marks: Vec<u16> = []
+            for i in 0..384u64 {
+                all.push(i.to_u16())
+                marks.push(0)
+            }
+            let own = Gdi.select(dc, handle)
+            let _ = Gdi.glyphs(dc, all, 384, mut marks.items.slice_mut(0, 384), 1)
+            let spare = make_font(usual(font))
+            let _ = Gdi.select(dc, spare)
+            let others: Vec<i32> = []
+            for _ in 0..384u64 {
+                others.push(0)
+            }
+            let _ = Gdi.char_widths(dc, 0, 383, mut others.items.slice_mut(0, 384))
+            for i in 0..384u64 {
+                if marks[i] == 0xFFFF { raw[i] = others[i] }
+            }
+            let _ = Gdi.select(dc, own)
+            let _ = Gdi.delete(spare)
+        }
+        let _ = Gdi.delete(handle)
+        let _ = Gdi.delete_dc(dc)
+        let out: Vec<i64> = []
+        for v in raw {
+            out.push(v.to_i64())
+        }
+        out
+    }
+    fn width(font: page.Font, text: str) -> i64 {
+        let dc = Gdi.create_dc(0)
+        let handle = make_font(font)
+        let total: i64 = 0
+        for one in stretches(dc, handle, partial(font), wide(text)) {
+            let size: Vec<i32> = [0, 0]
+            let with = if one.other && partial(font) { make_font(usual(font)) } else { handle }
+            let old = Gdi.select(dc, with)
+            let _ = Gdi.extent(dc, one.chars, (one.chars.len() - 1).to_i32(), mut size.items.slice_mut(0, 2))
+            let _ = Gdi.select(dc, old)
+            if with != handle {
+                let _ = Gdi.delete(with)
+            }
+            total += size[0].to_i64()
+        }
+        let _ = Gdi.delete(handle)
+        let _ = Gdi.delete_dc(dc)
+        total
+    }
+    fn metrics(font: page.Font) -> page.Metrics {
+        let out: Vec<i32> = [0, 0, 0]
+        let handle = make_font(font)
+        Gdi.metrics(handle, mut out.items.slice_mut(0, 3))
+        let _ = Gdi.delete(handle)
+        page.Metrics { up: out[0].to_i64(), down: out[1].to_i64(), gap: out[2].to_i64() }
+    }
+}
+
+/// Windows orders the channels blue, green, red.
+priv fn native(color: u32) -> u32 {
+    color / 65536 % 256 + color / 256 % 256 * 256 + color % 256 * 65536
+}
+
+pub fn point(v: i64) -> i32 {
+    std.num.clamp(v, -30000, 30000).to_i32()
+}
+
+pub fn fill(dc: u64, color: u32, x: i64, y: i64, w: i64, h: i64) needs { Gdi } {
+    let _ = Gdi.back_color(dc, native(color))
+    let area: Vec<i32> = [point(x), point(y), point(x + w), point(y + h)]
+    let none: Vec<u16> = [0]
+    let _ = Gdi.text(dc, 0, 0, OPAQUE, area, none, 0, 0)
+}
+
+/// Fills with a colour that lets through what is behind.
+priv fn tint(dc: u64, color: u32, x: i64, y: i64, w: i64, h: i64) needs { Gdi } {
+    let a = color / 16777216
+    let pixel: Vec<u8> = [(color % 256 * a / 255).to_u8(), (color / 256 % 256 * a / 255).to_u8(), (color / 65536 % 256 * a / 255).to_u8(), a.to_u8()]
+    let bitmap = bitmap_of(pixel, 1, 1)
+    let source = Gdi.create_dc(0)
+    let old = Gdi.select(source, bitmap)
+    let _ = Gdi.blend(dc, point(x), point(y), point(w), point(h), source, 0, 0, 1, 1, 0x01FF0000)
+    let _ = Gdi.select(source, old)
+    let _ = Gdi.delete_dc(source)
+    let _ = Gdi.delete(bitmap)
+}
+
+priv fn draw_box(dc: u64, whole: page.Item, top: i64) needs { Gdi } {
+    // Only what is near the window: a page may be taller than what GDI admits.
+    let i = whole
+    let y = std.num.max(top, -1500)
+    i.h = std.num.min(top + whole.h, 6000) - y
+    if i.h <= 0 {
+        return
+    }
+    if i.color < 0xFF000000 && i.radius > 1 && i.edge == 0 {
+        pill(dc, i.color, i.x, y, i.w, i.h, i.radius + i.square.to_i64() * 65536)
+    } else if i.color < 0xFF000000 {
+        tint(dc, i.color, i.x, y, i.w, i.h)
+    } else if i.radius > 1 {
+        // The corners that stay square go above the radius.
+        let r = std.num.min(i.radius, std.num.min(i.w, i.h) / 2) + i.square.to_i64() * 65536
+        pill(dc, i.color, i.x, y, i.w, i.h, r)
+        if i.edge > 0 {
+            ring(dc, i.edge_color, i.x, y, i.w, i.h, r, i.edge)
+        }
+    } else {
+        fill(dc, i.color, i.x, y, i.w, i.h)
+    }
+}
+
+priv fn draw_picture(dc: u64, i: page.Item, y: i64, p: Picture) needs { Gdi } {
+    let source = Gdi.create_dc(0)
+    let old = Gdi.select(source, p.bitmap)
+    if p.opaque {
+        let _ = Gdi.stretch(dc, point(i.x), point(y), point(i.w), point(i.h), source, 0, 0, p.w.to_i32(), p.h.to_i32(), COPY)
+    } else {
+        let _ = Gdi.blend(dc, point(i.x), point(y), point(i.w), point(i.h), source, 0, 0, p.w.to_i32(), p.h.to_i32(), 0x01FF0000)
+    }
+    let _ = Gdi.select(source, old)
+    let _ = Gdi.delete_dc(source)
+}
+
+/// Draws the picture behind a box. `y` is where the box is on the screen.
+priv fn draw_back(dc: u64, i: page.Item, y: i64, s: page.Style, p: Picture) needs { Gdi } {
+    let l = if s.border_l.on { std.num.max(s.border_l.w, 0) } else { 0 }
+    let t = if s.border_t.on { std.num.max(s.border_t.w, 0) } else { 0 }
+    let r = if s.border_r.on { std.num.max(s.border_r.w, 0) } else { 0 }
+    let b = if s.border_b.on { std.num.max(s.border_b.w, 0) } else { 0 }
+    let w = i.w - l - r
+    let h = i.h - t - b
+    if w <= 0 || h <= 0 {
+        return
+    }
+    let size = page.tile_size(s.layer, w, h, p.natural_w, p.natural_h)
+    if size.w <= 0 || size.h <= 0 {
+        return
+    }
+    let a = page.tiles(s.layer.across, s.layer.x, s.layer.right, i.x + l, w, size.w)
+    let d = page.tiles(s.layer.down, s.layer.y, s.layer.bottom, y + t, h, size.h)
+    if a.size <= 0 || d.size <= 0 {
+        return
+    }
+    // Thin strips that repeat are the same as one stretched.
+    if a.tile < 3 && a.size > a.tile { a = page.Tiles { at: a.at, size: a.size, tile: a.size, first: a.at, step: a.size } }
+    if d.tile < 3 && d.size > d.tile { d = page.Tiles { at: d.at, size: d.size, tile: d.size, first: d.at, step: d.size } }
+    if (a.size / a.step + 1) * (d.size / d.step + 1) > 3000 {
+        return
+    }
+    let state = Gdi.save(dc)
+    let _ = Gdi.clip(dc, point(a.at), point(d.at), point(a.at + a.size), point(d.at + d.size))
+    let one = i
+    one.w = a.tile
+    one.h = d.tile
+    let ty = d.first
+    while ty < d.at + d.size {
+        let tx = a.first
+        while tx < a.at + a.size {
+            one.x = tx
+            draw_picture(dc, one, ty, p)
+            tx += a.step
+        }
+        ty += d.step
+    }
+    let _ = Gdi.restore(dc, state)
+}
+
+/// Draws the part of the page that starts at `scroll` on `dc`, moved down by
+/// `top`, and only from `left` to the right.
+pub fn paint(dc: u64, l: Loaded, layout: page.Layout, left: i64, w: i64, h: i64, scroll: i64, top: i64) needs { Gdi } {
+    let state = Gdi.save(dc)
+    let plain = Gdi.create_dc(0)
+    let _ = Gdi.clip(dc, left.to_i32(), top.to_i32(), w.to_i32(), (top + h).to_i32())
+    let _ = Gdi.back_mode(dc, 1)
+    let _ = Gdi.text_align(dc, BASELINE)
+    let _ = Gdi.stretch_mode(dc, 4)
+    let _ = Gdi.select(dc, Gdi.stock(18))
+    let _ = Gdi.select(dc, Gdi.stock(8))
+    if l.url == HOME {
+        draw_start(dc, w, h, scroll, top)
+    } else {
+        fill(dc, l.page.canvas, 0, top, w, h)
+    }
+    let fonts: Vec<page.Font> = []
+    let handles: Vec<u64> = []
+    let at: u64 = 0
+    while at < layout.items.len() {
+        if at % page.RUN == 0 && !page.reaches(layout, at, scroll, scroll + h) {
+            at += page.RUN
+            continue
+        }
+        let i = layout.items[at]
+        at += 1
+        let y = i.y - scroll + top
+        let shown = page.extent(layout, i)
+        if shown.y0 - scroll > h || shown.y1 + i.h - scroll < 0 || i.w <= 0 || i.h <= 0 || shown.x0 > w || shown.x1 < left {
+            continue
+        }
+        let clipped = i.clip.x1 < 1000000
+        let inner: i32 = 0
+        if clipped {
+            inner = Gdi.save(dc)
+            let _ = Gdi.clip(dc, point(i.clip.x0), point(i.clip.y0 - scroll + top), point(i.clip.x1), point(i.clip.y1 - scroll + top))
+        }
+        if i.paint is .Fill && i.turn != 0 {
+            let m = layout.turns[i.turn - 1]
+            let corners: Vec<i32> = []
+            for q in [page.turned(m, i.ox, i.oy, i.x, i.y), page.turned(m, i.ox, i.oy, i.x + i.w, i.y), page.turned(m, i.ox, i.oy, i.x + i.w, i.y + i.h), page.turned(m, i.ox, i.oy, i.x, i.y + i.h)] {
+                corners.push(point(q.x))
+                corners.push(point(q.y - scroll + top))
+            }
+            let one = if i.color < 0x01000000 && i.node != 0 && l.page.styles[i.node].gradient != 0 { l.page.styles[i.node].under } else { i.color }
+            if one >= 0x01000000 { draw_quad(dc, one, mut corners) }
+        } else if i.paint is .Fill {
+            if i.node != 0 && l.page.styles[i.node].shadow != 0 {
+                let s = l.page.styles[i.node]
+                let box = page.Rect { x0: i.x, y0: y, x1: i.x + i.w, y1: y + i.h }
+                let r = std.num.min(i.radius, std.num.min(i.w, i.h) / 2)
+                for one in page.shadows(l.page.doc.names[s.shadow], s.font.size, s.color) {
+                    let f = page.shadow_shape(one, box)
+                    if f.x1 > f.x0 && f.y1 > f.y0 {
+                        draw_shadow(dc, one.color, f, box, page.shadow_radius(one, r), r, std.num.min(one.blur, 100))
+                    }
+                }
+            }
+            if i.color >= 0x01000000 {
+                draw_box(dc, i, y)
+            }
+            if i.node != 0 && l.page.styles[i.node].gradient != 0 {
+                let text = l.page.doc.names[l.page.styles[i.node].gradient].clone()
+                let r = std.num.min(i.radius, std.num.min(i.w, i.h) / 2) + i.square.to_i64() * 65536
+                draw_gradients(dc, text, i.x.to_i32(), y.to_i32(), i.w.to_i32(), i.h.to_i32(), r)
+            }
+            if i.node != 0 && l.page.styles[i.node].layer.image != 0 && l.page.doc.name_of(i.node) != "svg" {
+                let url = back_url(l.page, i.node, l.url)
+                for p in l.pictures {
+                    if p.url == url {
+                        draw_back(dc, i, y, l.page.styles[i.node], p)
+                        break
+                    }
+                }
+            }
+        } else if i.paint is .Image {
+            let drawing = l.page.doc.name_of(i.node) == "svg"
+            let url = if drawing { back_url(l.page, i.node, l.url) } else { picture_url(l.page.doc, i.node, l.url) }
+            let found = false
+            for p in l.pictures {
+                if p.url == url && !url.is_empty() {
+                    let at = i
+                    let up = y
+                    if i.turn != 0 {
+                        // Its size and place are right, but not its angle.
+                        let r = page.extent(layout, i)
+                        at.x = r.x0
+                        at.w = r.x1 - r.x0
+                        at.h = r.y1 - r.y0
+                        up = r.y0 - scroll + top
+                    }
+                    draw_picture(dc, at, up, p)
+                    found = true
+                }
+            }
+            for v in l.videos {
+                if v.node == i.node {
+                    draw_video(dc, v, i.x, y, i.w, i.h, found)
+                }
+            }
+            let _ = Gdi.select(dc, Gdi.stock(18))
+        } else if i.paint is .Text {
+            let slot = fonts.len()
+            for k in 0..fonts.len() {
+                if fonts[k] == i.font {
+                    slot = k
+                }
+            }
+            if slot == fonts.len() {
+                fonts.push(i.font)
+                handles.push(make_font(i.font))
+            }
+            let _ = Gdi.select(dc, handles[slot])
+            let _ = Gdi.text_color(dc, native(i.color))
+            if i.turn != 0 {
+                let m = layout.turns[i.turn - 1]
+                turn(dc, m, i.ox, i.oy - scroll + top)
+            }
+            let from = i.x
+            for one in stretches(plain, handles[slot], partial(i.font), wide(i.text)) {
+                let with = if one.other && partial(i.font) { make_font(usual(i.font)) } else { handles[slot] }
+                let _ = Gdi.select(dc, with)
+                from += letters_of(dc, plain, with, one.chars, from, y)
+                if with != handles[slot] {
+                    let _ = Gdi.select(dc, handles[slot])
+                    let _ = Gdi.delete(with)
+                }
+            }
+            if i.underline {
+                fill(dc, if i.line_color == 0 { i.color } else { i.line_color }, i.x, y + 1 + i.font.size / 14, i.w, std.num.max(i.font.size / 14, 1))
+            }
+            if i.turn != 0 {
+                turn_back(dc)
+            }
+        }
+        if clipped {
+            let _ = Gdi.restore(dc, inner)
+        }
+    }
+    let _ = Gdi.restore(dc, state)
+    let _ = Gdi.delete_dc(plain)
+    for handle in handles {
+        let _ = Gdi.delete(handle)
+    }
+}
+
+/// The bitmap as the bytes of a `.bmp` file.
+pub fn bmp(bitmap: u64, w: i64, h: i64) -> Vec<u8> needs { Gdi } {
+    let size = (w * h * 4).to_u64()
+    let out: Vec<u8> = []
+    out.reserve(size + 54)
+    let head: Vec<u32> = [size.to_u32() + 54, 0, 54, 40, w.to_u32(), (0 - h).to_u32(), 1 + 32 * 65536, 0, size.to_u32(), 2835, 2835, 0, 0]
+    out.push('B')
+    out.push('M')
+    for v in head {
+        let rest = v
+        for _ in 0..4u64 {
+            out.push((rest % 256).to_u8())
+            rest = rest / 256
+        }
+    }
+    for _ in 0..size {
+        out.push(0)
+    }
+    let about = info(w, h)
+    let dc = Gdi.create_dc(0)
+    let _ = Gdi.flush()
+    let _ = Gdi.get_bits(dc, bitmap, 0, h.to_u32(), mut out.items.slice_mut(54, size + 54), mut about.items.slice_mut(0, 11), 0)
+    let _ = Gdi.delete_dc(dc)
+    out
+}

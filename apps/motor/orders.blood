@@ -1,0 +1,433 @@
+namespace motor
+
+// The orders to WebView2, given to it straight from here. Its objects are tables
+// of functions in an order that Microsoft never changes: `bb_com` calls the one
+// at a place. A test in `slots.rs` compares these places, and the numbers of
+// `face_id`, with Microsoft's own definitions.
+
+const PAGE_SOURCE: u32 = 4
+const PAGE_SCRIPT: u32 = 29
+const PAGE_RELOAD: u32 = 31
+const PAGE_CAN_BACK: u32 = 38
+const PAGE_CAN_AHEAD: u32 = 39
+const PAGE_BACK: u32 = 40
+const PAGE_AHEAD: u32 = 41
+const PAGE_STOP: u32 = 43
+const PAGE_TITLE: u32 = 48
+const PAGE_TOOLS: u32 = 51
+const FRAME_DRAWN: u32 = 4
+const FRAME_ZOOM: u32 = 7
+const FRAME_ZOOM_TO: u32 = 8
+const FRAME_KEYS: u32 = 12
+const FRAME_MOVED: u32 = 23
+const PAGE2_HOME: u32 = 67
+const PAGE6_TASKS: u32 = 79
+const PAGE8_MUTE: u32 = 84
+const PAGE8_SOUNDS: u32 = 87
+const PAGE16_PRINT: u32 = 114
+const PAGE19_LEVEL: u32 = 120
+const HOME8_PROGRAMS: u32 = 18
+const LIST_COUNT: u32 = 3
+const LIST_ONE: u32 = 4
+const PROGRAM_ID: u32 = 3
+const PROGRAM_KIND: u32 = 4
+
+const PAGE_PROCESS: u32 = 37
+const PROFILE7_ADD: u32 = 22
+const PROFILE7_LIST: u32 = 23
+const EXTENSION_ID: u32 = 3
+const EXTENSION_NAME: u32 = 4
+const EXTENSION_OUT: u32 = 5
+const EXTENSION_IS_ON: u32 = 6
+const EXTENSION_TURN: u32 = 7
+const LOAD_ON_BYTES: u32 = 3
+const LOAD_ON_STATE: u32 = 7
+const LOAD_ADDRESS: u32 = 9
+const LOAD_TOTAL: u32 = 12
+const LOAD_BYTES: u32 = 13
+const LOAD_PATH: u32 = 15
+const LOAD_STATE: u32 = 16
+const LOAD_WHY: u32 = 17
+const LOAD_CANCEL: u32 = 18
+const LOAD_PAUSE: u32 = 19
+const LOAD_RESUME: u32 = 20
+/// How a download may be, and why it is when the user stops it for a while.
+const LOAD_CUT: u32 = 1
+const LOAD_COMPLETE: u32 = 2
+const LOAD_USER_PAUSED: u32 = 28
+
+const PAGE_SETTINGS: u32 = 3
+const PAGE_GO: u32 = 5
+const PAGE_ON_START: u32 = 7
+const PAGE_ON_CONTENT: u32 = 9
+const PAGE_ON_END: u32 = 15
+const PAGE_ON_FAIL: u32 = 25
+const PAGE_KEEP_SCRIPT: u32 = 27
+const PAGE_ON_WORD: u32 = 34
+const PAGE_ON_WINDOW: u32 = 44
+const PAGE_ON_FULL: u32 = 52
+const PAGE_IS_FULL: u32 = 54
+const PAGE_ON_CLOSE: u32 = 59
+const PAGE3_SLEEP: u32 = 68
+const PAGE4_ON_DOWNLOAD: u32 = 75
+const PAGE8_ON_SOUND: u32 = 85
+const PAGE13_PROFILE: u32 = 105
+const PAGE25_SAVE: u32 = 130
+const PAGE28_FIND: u32 = 135
+const PROFILE_COLORS: u32 = 9
+const PROFILE2_CLEAR: u32 = 10
+const SET_SCRIPT: u32 = 4
+const SET_STATUS: u32 = 10
+const SET_TOOLS: u32 = 12
+const SET_MENUS: u32 = 14
+const SET_ZOOM: u32 = 18
+const SET4_PASSWORDS: u32 = 26
+const SET4_FILL: u32 = 28
+const SET5_PINCH: u32 = 30
+const SET6_SWIPE: u32 = 32
+const SET9_REGIONS: u32 = 38
+const HOME10_OPTIONS: u32 = 20
+const HOME10_FRAME: u32 = 21
+const HOME15_FIND: u32 = 29
+const FIND_TERM: u32 = 4
+const FIND_START: u32 = 9
+const OPTION_PRIVATE: u32 = 6
+const OPTION3_COLOR: u32 = 10
+const FRAME_PAGE: u32 = 25
+const FRAME_PLACE: u32 = 6
+const FRAME_CLOSE: u32 = 24
+const FRAME_ON_KEY: u32 = 19
+const FRAME2_COLOR: u32 = 27
+const START_ADDRESS: u32 = 3
+const START_CLICKED: u32 = 4
+const START_NUMBER: u32 = 9
+const START_CANCEL: u32 = 8
+const START3_KIND: u32 = 12
+const END_FINE: u32 = 3
+const END_ERROR: u32 = 4
+const FAIL_KIND: u32 = 3
+const DOWNLOAD_HOW: u32 = 3
+const DOWNLOAD_TAKEN: u32 = 9
+const WINDOW_ADDRESS: u32 = 3
+const WINDOW_PAGE: u32 = 4
+const WINDOW_TAKEN: u32 = 6
+const WINDOW_CLICKED: u32 = 8
+const WINDOW_LATER: u32 = 9
+const LATER_DONE: u32 = 3
+const KEY_KIND: u32 = 3
+const KEY_CODE: u32 = 4
+const KEY_TAKEN: u32 = 8
+const WORD_TEXT: u32 = 5
+
+/// The two that every object has: to ask for another of its faces, and to let go.
+const OTHER_FACE: u32 = 0
+const LET_GO: u32 = 2
+
+/// The faces of a page that newer functions are in, and of its surroundings.
+const FACE_2: u32 = 2
+const FACE_6: u32 = 6
+const FACE_8: u32 = 8
+const FACE_16: u32 = 16
+const FACE_19: u32 = 19
+const FACE_HOME: u32 = 108
+const FACE_3: u32 = 3
+const FACE_4: u32 = 4
+const FACE_13: u32 = 13
+const FACE_25: u32 = 25
+const FACE_28: u32 = 28
+const FACE_HOME10: u32 = 110
+const FACE_HOME15: u32 = 115
+const FACE_PROFILE2: u32 = 122
+const FACE_PROFILE7: u32 = 127
+const FACE_SET4: u32 = 134
+const FACE_SET5: u32 = 135
+const FACE_SET6: u32 = 136
+const FACE_SET9: u32 = 139
+const FACE_OPTION3: u32 = 143
+const FACE_FRAME2: u32 = 152
+const FACE_START3: u32 = 163
+
+priv fn face_id(which: u32) -> Vec<u32> {
+    match which {
+        2 => [0x9E8F0CF8, 0x4B5EE670, 0xE073BCB2, 0x4C18E361]
+        6 => [0x499AADAC, 0x4589D92C, 0x1B11758A, 0x957716FC]
+        8 => [0xE9632730, 0x43AB6E1E, 0x2C7BB8B7, 0x94E0629E]
+        16 => [0x0EB34DC9, 0x41E19F91, 0xCD953986, 0x6B904359]
+        19 => [0x6921F954, 0x437F79B0, 0x58C897A9, 0x687C8911]
+        108 => [0xD6EB91DD, 0x45E5C3D2, 0xC26D29BD, 0xCFE94DBC]
+        3 => [0xA0D6DF20, 0x416D3B92, 0x7A430CAA, 0x5778729C]
+        4 => [0x20D02D59, 0x42DC6DF2, 0x8AF906BD, 0x02134B69]
+        13 => [0xF75F09A8, 0x4983667E, 0x77C8D688, 0x845E313F]
+        25 => [0xB5A86092, 0x5B4FDF50, 0x8F6C7BA1, 0x71B7408B]
+        28 => [0x62E50381, 0x51A85BF5, 0x0AF2E0AA, 0x908A9C3A]
+        110 => [0xEE0EB9DF, 0x46CE6F12, 0x473F3FB5, 0xE028C9B9]
+        115 => [0x2AC5EBFB, 0x5961E654, 0x717967A6, 0x277B5C88]
+        122 => [0xFA740D4B, 0x43445EAE, 0xBE74ADA8, 0x97539231]
+        127 => [0x7B4C7906, 0x4CB4A1AA, 0x09DB23B7, 0x41D513F8]
+        134 => [0xCB56846C, 0x4D534168, 0xB6034FB0, 0xF26F79D6]
+        135 => [0x183E7052, 0x43A01D03, 0xE09899AB, 0x396BB643]
+        136 => [0x11CB3ACD, 0x43B89BC8, 0x07F4BF83, 0x874F7153]
+        139 => [0x0528A73B, 0x49F4E92D, 0x47E57A92, 0x7DA3DADD]
+        143 => [0xB32B191A, 0x57CA8998, 0x46E0CBB7, 0x4ACEE417]
+        152 => [0xC979903E, 0x4228D4CA, 0xEE47EB92, 0xAB6EA93F]
+        163 => [0xDDFFE494, 0x4BD24942, 0xB83573AB, 0x9FE140FF]
+        _ => [0, 0, 0, 0]
+    }
+}
+
+/// Longest title that is kept.
+const MOST_TITLE: u64 = 200
+
+/// Tells an object to do something that needs at most a number.
+priv fn tell_it(object: u64, what: u32, value: u64) -> bool needs { Web } {
+    Web.call(object, what, value, 0, 0) >= 0
+}
+
+/// Asks an object something that is answered with yes or no.
+priv fn ask_it(object: u64, what: u32) -> bool needs { Web } {
+    count_it(object, what) != 0
+}
+
+/// Asks an object for a small number. 0 if it cannot say.
+priv fn count_it(object: u64, what: u32) -> u32 needs { Web } {
+    let out: Vec<u32> = [0]
+    if Web.call_count(object, what, mut out.items.slice_mut(0, 1), 0, 0) < 0 { 0 } else { out[0] }
+}
+
+/// The same with a big number.
+priv fn big_it(object: u64, what: u32) -> u64 needs { Web } {
+    let out: Vec<u64> = [0]
+    if Web.call_big(object, what, mut out.items.slice_mut(0, 1), 0, 0) < 0 { 0 } else { out[0] }
+}
+
+/// Asks an object for another object, or 0. `let_go` has to follow.
+priv fn object_of(object: u64, what: u32) -> u64 needs { Web } {
+    let out: Vec<u64> = [0]
+    if Web.call_big(object, what, mut out.items.slice_mut(0, 1), 0, 0) < 0 { 0 } else { out[0] }
+}
+
+/// Another face of an object, or 0 if this Chromium is too old. `let_go` has to
+/// follow.
+priv fn face_of(object: u64, which: u32) -> u64 needs { Web } {
+    let out: Vec<u64> = [0]
+    if Web.call_face(object, OTHER_FACE, face_id(which), mut out.items.slice_mut(0, 1), 0) < 0 { 0 } else { out[0] }
+}
+
+priv fn let_go(object: u64) needs { Web } {
+    if object != 0 {
+        let _ = Web.call(object, LET_GO, 0, 0, 0)
+    }
+}
+
+/// Tells one of the newer faces of a page to do something.
+priv fn tell_face(web: u64, which: u32, what: u32, value: u64) -> bool needs { Web } {
+    let face = face_of(cell_of(web, THE_PAGE), which)
+    if face == 0 {
+        return false
+    }
+    let done = tell_it(face, what, value)
+    let_go(face)
+    done
+}
+
+priv fn page_back(web: u64) -> bool needs { Web } {
+    let page = cell_of(web, THE_PAGE)
+    ask_it(page, PAGE_CAN_BACK) && tell_it(page, PAGE_BACK, 0)
+}
+
+priv fn page_ahead(web: u64) -> bool needs { Web } {
+    can_go_on(web) && tell_it(cell_of(web, THE_PAGE), PAGE_AHEAD, 0)
+}
+
+priv fn can_go_on(web: u64) -> bool needs { Web } {
+    ask_it(cell_of(web, THE_PAGE), PAGE_CAN_AHEAD)
+}
+
+priv fn page_reload(web: u64) -> bool needs { Web } {
+    tell_it(cell_of(web, THE_PAGE), PAGE_RELOAD, 0)
+}
+
+priv fn page_stop(web: u64) needs { Web } {
+    let _ = tell_it(cell_of(web, THE_PAGE), PAGE_STOP, 0)
+}
+
+/// Gives the keyboard to the page.
+priv fn page_keys(web: u64) needs { Web } {
+    let _ = tell_it(cell_of(web, THE_FRAME), FRAME_KEYS, 0)
+}
+
+/// Silences a page or not.
+priv fn page_mute(web: u64, on: bool) needs { Web } {
+    let _ = tell_face(web, FACE_8, PAGE8_MUTE, if on { 1 } else { 0 })
+}
+
+priv fn page_sounds(web: u64) -> bool needs { Web } {
+    let face = face_of(cell_of(web, THE_PAGE), FACE_8)
+    if face == 0 {
+        return false
+    }
+    let on = ask_it(face, PAGE8_SOUNDS)
+    let_go(face)
+    on
+}
+
+/// Whether the page closed itself: its window went with it.
+priv fn page_gone(web: u64) -> bool needs { Web } {
+    Web.alive(cell_of(web, THE_SHELL)) == 0
+}
+
+/// Draws the page, or not.
+priv fn page_show(web: u64, on: bool) needs { Web } {
+    let _ = Web.show_window(cell_of(web, THE_SHELL), if on { 5 } else { 0 })
+    let _ = tell_it(cell_of(web, THE_FRAME), FRAME_DRAWN, if on { 1 } else { 0 })
+}
+
+/// Asks Chromium to keep little of the page in memory, or as much as it likes.
+priv fn page_level(web: u64, low: bool) needs { Web } {
+    let _ = tell_face(web, FACE_19, PAGE19_LEVEL, if low { 1 } else { 0 })
+}
+
+/// Tells the page that the window moved: its own menus follow.
+priv fn page_moved(web: u64) needs { Web } {
+    let _ = tell_it(cell_of(web, THE_FRAME), FRAME_MOVED, 0)
+}
+
+/// Chromium's own list of its programs.
+priv fn page_tasks(web: u64) needs { Web } {
+    let _ = tell_face(web, FACE_6, PAGE6_TASKS, 0)
+}
+
+/// The zoom, in hundredths.
+priv fn page_zoom(web: u64) -> u32 needs { Web } {
+    let out: Vec<u64> = [0]
+    if Web.call_big(cell_of(web, THE_FRAME), FRAME_ZOOM, mut out.items.slice_mut(0, 1), 0, 0) < 0 {
+        return 100
+    }
+    hundredths(out[0])
+}
+
+priv fn hundredths(bits: u64) -> u32 {
+    (std.f64.from_bits(bits) * 100.0 + 0.5).to_u32()
+}
+
+priv fn page_zoom_to(web: u64, size: u32) needs { Web } {
+    let _ = Web.call_size(cell_of(web, THE_FRAME), FRAME_ZOOM_TO, (size.to_f64() / 100.0).to_bits())
+}
+
+/// Runs a script in the page.
+priv fn run_in(web: u64, script: str) needs { Web } {
+    let _ = Web.call_text(cell_of(web, THE_PAGE), PAGE_SCRIPT, wide(script), 0, 0)
+}
+
+/// Does what a menu or a key asks for: 15 find, 16 print, 17 save the page,
+/// 18 the tools for developers, 20 to 22 the zoom.
+priv fn do_in(web: u64, what: u32) needs { Web } {
+    if what >= 20 && what <= 22 {
+        page_zoom_to(web, next_zoom(page_zoom(web), what))
+    } else if what == 16 {
+        let _ = tell_face(web, FACE_16, PAGE16_PRINT, 0)
+    } else if what == 18 {
+        let _ = tell_it(cell_of(web, THE_PAGE), PAGE_TOOLS, 0)
+    } else {
+        if what == 15 {
+            page_keys(web)
+        }
+        if what == 15 { page_find(web) } else if what == 17 { page_save(web) }
+    }
+}
+
+/// A text that an object gives, which Windows made room for.
+priv fn units_of(object: u64, what: u32) -> Vec<u16> needs { Web } {
+    let from = object_of(object, what)
+    let out = units_at(from)
+    if from != 0 {
+        Web.free(from)
+    }
+    out
+}
+
+/// A copy of the text that Windows has at a place, or nothing.
+priv fn units_at(from: u64) -> Vec<u16> needs { Web } {
+    let out: Vec<u16> = []
+    if from == 0 {
+        return out
+    }
+    let size = Web.length(from) + 1
+    for _ in 0..size {
+        out.push(0)
+    }
+    let _ = Web.copy(mut out.items.slice_mut(0, out.len()), from, size)
+    out
+}
+
+priv fn page_address(web: u64) -> str needs { Web } {
+    narrow(units_of(cell_of(web, THE_PAGE), PAGE_SOURCE))
+}
+
+priv fn page_title(web: u64) -> str needs { Web } {
+    narrow(title_units(units_of(cell_of(web, THE_PAGE), PAGE_TITLE)))
+}
+
+/// Without marks that are not seen, and not too long.
+priv fn title_units(units: Vec<u16>) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for u in units {
+        // Not half a letter at the end.
+        if out.len() >= MOST_TITLE && !(u >= 0xDC00 && u < 0xE000) {
+            break
+        }
+        if u >= 32 && !(u >= 127 && u < 160) {
+            out.push(u)
+        }
+    }
+    out
+}
+
+/// The programs that Chromium is made of now: the number of each and what it is
+/// for, one after the other.
+priv fn page_programs(web: u64, most: u64) -> Vec<u32> needs { Web } {
+    let found: Vec<u32> = []
+    let page = face_of(cell_of(web, THE_PAGE), FACE_2)
+    if page == 0 {
+        return found
+    }
+    let home = object_of(page, PAGE2_HOME)
+    let_go(page)
+    if home == 0 {
+        return found
+    }
+    let newer = face_of(home, FACE_HOME)
+    let_go(home)
+    if newer == 0 {
+        return found
+    }
+    let list = object_of(newer, HOME8_PROGRAMS)
+    let_go(newer)
+    if list == 0 {
+        return found
+    }
+    let count = std.num.min(count_it(list, LIST_COUNT).to_u64(), most)
+    for i in 0..count {
+        let out: Vec<u64> = [0]
+        if Web.call_one(list, LIST_ONE, i, mut out.items.slice_mut(0, 1), 0) >= 0 && out[0] != 0 {
+            found.push(count_it(out[0], PROGRAM_ID))
+            found.push(count_it(out[0], PROGRAM_KIND))
+            let_go(out[0])
+        }
+    }
+    let_go(list)
+    found
+}
+
+test "the zoom is read as Windows gives it" {
+    assert hundredths(1.1f64.to_bits()) == 110 && hundredths(0.67f64.to_bits()) == 67 && hundredths(4.0f64.to_bits()) == 400
+}
+
+test "titles lose what is not seen and are not cut inside a letter" {
+    assert narrow(title_units(wide("a\tb\nñ"))) == "abñ"
+    let long: Vec<u16> = []
+    for _ in 0..199 { long.push(97) }
+    for u in [0xD83Du16, 0xDE00, 98] { long.push(u) }
+    let cut = title_units(long)
+    assert cut.len() == 201 && cut[200] == 0xDE00
+}

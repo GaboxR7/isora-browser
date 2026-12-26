@@ -1,0 +1,192 @@
+namespace css
+
+// Right-to-left matching with restart results, so that chains of descendant
+// combinators do not backtrack exponentially.
+@derive(Copy, Eq)
+priv enum Outcome {
+    Matched
+    /// Try an earlier sibling, or the next ancestor.
+    RestartLaterSibling
+    /// Siblings cannot help; try the next ancestor.
+    RestartDescendant
+    /// Nothing further out can match.
+    Failed
+}
+
+priv fn parent_element(doc: dom.Document, node: u64) -> u64 {
+    let p = doc.nodes[node].parent
+    if p != 0 && doc.nodes[p].kind is .Element { p } else { dom.NONE }
+}
+
+priv fn previous_element(doc: dom.Document, node: u64) -> u64 {
+    let at = doc.nodes[node].prev
+    while at != dom.NONE && !(doc.nodes[at].kind is .Element) {
+        at = doc.nodes[at].prev
+    }
+    at
+}
+
+priv fn next_element(doc: dom.Document, node: u64) -> u64 {
+    let at = doc.nodes[node].next
+    while at != dom.NONE && !(doc.nodes[at].kind is .Element) {
+        at = doc.nodes[at].next
+    }
+    at
+}
+
+priv fn is_empty_element(doc: dom.Document, node: u64) -> bool {
+    let at = doc.nodes[node].first_child
+    while at != dom.NONE {
+        if doc.nodes[at].kind is .Element || (doc.nodes[at].kind is .Text && !doc.nodes[at].data.is_empty()) {
+            return false
+        }
+        at = doc.nodes[at].next
+    }
+    true
+}
+
+priv fn has_word(list: str, word: str) -> bool {
+    if word.is_empty() {
+        return false
+    }
+    let start: u64 = 0
+    for i in 0..list.len() + 1 {
+        if i == list.len() || list.byte(i) <= ' ' {
+            if i - start == word.len() && list[start..i] == word {
+                return true
+            }
+            start = i + 1
+        }
+    }
+    false
+}
+
+/// Position among the element children of the parent, from 1: of all or of
+/// those with its tag, and from the start or from the end.
+priv fn child_index(doc: dom.Document, node: u64, alike: bool, last: bool) -> i64 {
+    let n: i64 = 1
+    let at = if last { next_element(doc, node) } else { previous_element(doc, node) }
+    while at != dom.NONE {
+        if !alike || doc.nodes[at].name == doc.nodes[node].name {
+            n += 1
+        }
+        at = if last { next_element(doc, at) } else { previous_element(doc, at) }
+    }
+    n
+}
+
+priv fn attr_matches(doc: dom.Document, node: u64, p: Simple) -> bool {
+    let .Some(v) = doc.attr(node, p.name) else { return false }
+    let want = p.value.clone()
+    if p.kind is .AttrExists {
+        true
+    } else if p.kind is .AttrEquals {
+        v == want
+    } else if p.kind is .AttrWord {
+        has_word(v, want)
+    } else if p.kind is .AttrDash {
+        v == want || v.starts_with("$want-")
+    } else if want.is_empty() {
+        false
+    } else if p.kind is .AttrPrefix {
+        v.starts_with(want)
+    } else if p.kind is .AttrSuffix {
+        v.ends_with(want)
+    } else {
+        v.contains(want)
+    }
+}
+
+priv fn simple_matches(doc: dom.Document, node: u64, p: Simple) -> bool {
+    match p.kind {
+        .Universal => true,
+        .Before => true,
+        .After => true,
+        .Placeholder => true,
+        .Marker => true,
+        .Type => doc.names[doc.nodes[node].name] == p.name,
+        .Id => match doc.attr(node, "id") {
+            .Some(v) => v == p.name,
+            .None => false,
+        },
+        .Class => match doc.attr(node, "class") {
+            .Some(v) => has_word(v, p.name),
+            .None => false,
+        },
+        .PseudoRoot => doc.nodes[node].parent == 0 && doc.contains(0, node),
+        .PseudoEmpty => is_empty_element(doc, node),
+        .PseudoFirst => previous_element(doc, node) == dom.NONE,
+        .PseudoLast => next_element(doc, node) == dom.NONE,
+        .PseudoOnly => previous_element(doc, node) == dom.NONE && next_element(doc, node) == dom.NONE,
+        .PseudoLink => doc.names[doc.nodes[node].name] == "a" && !(doc.attr(node, "href") is .None),
+        .Nth => {
+            let past = child_index(doc, node, p.name == "type", p.value == "last") - p.offset
+            if p.step == 0 { past == 0 } else { past % p.step == 0 && past / p.step >= 0 }
+        },
+        .Not => match_list(doc, node, p.inner) is .None,
+        .Is => !(match_list(doc, node, p.inner) is .None),
+        .Never => false,
+        _ => attr_matches(doc, node, p),
+    }
+}
+
+priv fn match_from(doc: dom.Document, sel: Selector, index: u64, node: u64) -> Outcome {
+    for p in sel.compounds[index].parts {
+        if !simple_matches(doc, node, p) {
+            return .RestartLaterSibling
+        }
+    }
+    if index == 0 {
+        return .Matched
+    }
+    let combinator = sel.compounds[index].combinator
+    let sibling = combinator is .NextSibling || combinator is .LaterSibling
+    let at = node
+    loop {
+        at = if sibling { previous_element(doc, at) } else { parent_element(doc, at) }
+        if at == dom.NONE {
+            return if sibling { .RestartDescendant } else { .Failed }
+        }
+        let result = match_from(doc, sel, index - 1, at)
+        if result is .Matched || result is .Failed || combinator is .NextSibling {
+            return result
+        }
+        if combinator is .Child {
+            return .RestartDescendant
+        }
+        if combinator is .LaterSibling && result is .RestartDescendant {
+            return result
+        }
+    }
+}
+
+/// True when the element `node` matches `sel`.
+pub fn matches(doc: dom.Document, node: u64, sel: Selector) -> bool {
+    doc.nodes[node].kind is .Element && !sel.compounds.is_empty() && match_from(doc, sel, sel.compounds.len() - 1, node) is .Matched
+}
+
+/// Highest specificity among the selectors of a list that match `node`.
+pub fn match_list(doc: dom.Document, node: u64, list: Vec<Selector>) -> Option<u64> {
+    let best: Option<u64> = .None
+    for sel in list {
+        if pseudo_element(sel) is .Universal && matches(doc, node, sel) {
+            best = .Some(std.num.max(best ?? 0, sel.specificity))
+        }
+    }
+    best
+}
+
+/// All descendants of `root` matching the selector list, in document order.
+/// An invalid selector matches nothing.
+pub fn select(doc: dom.Document, root: u64, selectors: str) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let .Some(list) = parse_selectors(selectors) else { return found }
+    let at = doc.next_in_tree(root, root)
+    while at != dom.NONE {
+        if match_list(doc, at, list) is .Some(_) {
+            found.push(at)
+        }
+        at = doc.next_in_tree(root, at)
+    }
+    found
+}

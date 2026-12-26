@@ -1,0 +1,78 @@
+namespace motor
+
+priv fn argument(args: Vec<str>, at: u64, usual: i64) -> i64 {
+    if at < args.len() { (page.number(args[at]) ?? usual * 1000) / 1000 } else { usual }
+}
+
+/// What was placed where, one thing per line, to compare with other browsers.
+priv fn listing(p: page.Page, l: page.Layout) -> str {
+    let out = ""
+    for i in l.items {
+        let what = if i.paint is .Text { "T" } else if i.paint is .Fill { "F" } else if i.paint is .Image { "I" } else { "-" }
+        let name = if i.node != 0 && p.doc.nodes[i.node].kind is .Element { p.doc.name_of(i.node) } else { "" }
+        let id = if name.is_empty() { "" } else { p.doc.attr(i.node, "id") ?? "" }
+        let class = if name.is_empty() { "" } else { p.doc.attr(i.node, "class") ?? "" }
+        out.push("$what ${i.x},${i.y} ${i.w}x${i.h} ${hex6(i.color)} $name#$id.$class ${i.text}\n")
+    }
+    out
+}
+
+/// Draws a page to a `.bmp` file.
+priv fn render(args: Vec<str>) -> u8 needs { WinHttp, Bridge, Gdi, page.Fonts, std.sys.Fs } {
+    let w = argument(args, 2, 1200)
+    let h = argument(args, 3, 900)
+    let session = open_session()
+    // With a sixth value the scripts run for that many milliseconds.
+    let ms = argument(args, 5, 0)
+    let loaded = if ms > 0 { load_live(session, args[0], w, ms.to_u32()) } else { load(session, args[0], w) }
+    while !loaded.wanted.is_empty() {
+        let _ = more_pictures(session, mut loaded, 0)
+    }
+    let layout = page.lay_out(loaded.page, w, 900)
+    let bitmap = canvas(w, h)
+    let dc = Gdi.create_dc(0)
+    let old = Gdi.select(dc, bitmap)
+    paint(dc, loaded, layout, 0, w, h, argument(args, 4, 0), 0)
+    let _ = Gdi.select(dc, old)
+    let _ = Gdi.delete_dc(dc)
+    let data = bmp(bitmap, w, h)
+    try {
+        std.sys.Fs.write(args[1], data)?
+        if args.len() > 6 {
+            std.sys.Fs.write(args[6], std.bytes.of_str(listing(loaded.page, layout)))?
+        }
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+/// `motor [address]` opens the browser; `--ventana` and `--incognito` before the
+/// address open one more window. Two forms never show a window:
+/// `motor <address> <file.bmp> [width] [height] [scroll]` draws to a file, and
+/// `motor --oculto <address> <file.bmp>` runs hidden for the checks.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        provide { WinHttp, Bridge, Gdi, User, Player, Web, Memory } {
+            provide { GdiFonts } {
+                let args = std.os.args()
+                if args.len() == 3 && args[0] == "--oculto" {
+                    run(destination(args[1]), HIDDEN, args[2])
+                } else if !args.is_empty() && (args[0] == "--ventana" || args[0] == "--incognito") {
+                    // One more window, also with others open.
+                    run(if args.len() > 1 { destination(args[1]) } else { HOME.clone() }, if args[0] == "--ventana" { ANOTHER } else { PRIVATE }, "")
+                } else if args.len() >= 2 {
+                    render(args)
+                } else {
+                    // A second start only gives its address to the window that is open.
+                    let url = if args.is_empty() { "" } else { destination(args[0]) }
+                    if User.other(std.bytes.of_str(url), url.len()) == 1 {
+                        0
+                    } else {
+                        run(if url.is_empty() { HOME.clone() } else { url }, 0, "")
+                    }
+                }
+            }
+        }
+    }
+}

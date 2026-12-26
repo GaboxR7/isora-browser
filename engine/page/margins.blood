@@ -1,0 +1,52 @@
+// Translated from Chromium: how margins meet, from
+// third_party/blink/renderer/core/layout/geometry/margin_strut.cc, and which
+// boxes let those of their children through, from
+// third_party/blink/renderer/core/layout/block_layout_algorithm.cc. Copyright
+// The Chromium Authors. BSD licence, in LICENSE.chromium.
+
+namespace page
+
+/// Two margins that meet: the largest one, less the most negative one.
+priv fn meet(a: i64, b: i64) -> i64 {
+    if a >= 0 && b >= 0 {
+        std.num.max(a, b)
+    } else if a < 0 && b < 0 {
+        std.num.min(a, b)
+    } else {
+        a + b
+    }
+}
+
+/// Whether the margins of its children can go through this side of a box.
+priv fn lets_margins_out(p: Page, node: u64, edge: i64) -> bool {
+    let s = p.styles[node]
+    s.display is .Block && !isolates(s) && edge == 0 && media_of(p, node) is .None
+}
+
+/// The margin above a box, with those of its first children that go through.
+priv fn margin_above(p: Page, node: u64, w: i64, depth: u64) -> i64 {
+    let s = p.styles[node]
+    let own = s.margin.t.of(w)
+    if depth > 60 || !lets_margins_out(p, node, inner(s, w).t) {
+        return own
+    }
+    let kids: Vec<u64> = []
+    children(p, node, mut kids, 0)
+    for k in kids {
+        if p.doc.nodes[k].kind is .Text {
+            if blank(p.doc.nodes[k].data) && !(s.space is .Pre || s.space is .PreWrap) {
+                continue
+            }
+            return own
+        }
+        let ks = p.styles[k]
+        if out_of_flow(ks) || !(ks.float is .None) {
+            continue
+        }
+        if is_inline(ks) || !(ks.clear is .None) {
+            return own
+        }
+        return meet(own, margin_above(p, k, w, depth + 1))
+    }
+    own
+}

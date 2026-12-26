@@ -1,0 +1,111 @@
+namespace browser
+
+/// What the address bar and search box accept, and the stored lists.
+pub const HOME: str = "blood:inicio"
+pub const BOOKMARKS: str = "blood:marcadores"
+pub const HISTORY: str = "blood:historial"
+const SEARCH: str = "https://lite.duckduckgo.com/lite/?q="
+
+pub struct Entry {
+    pub url: str
+    pub title: str
+}
+
+priv fn hex_digit(v: u8) -> u8 {
+    if v < 10 { '0' + v } else { 'A' + (v - 10) }
+}
+
+priv fn hex_value(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { return .Some(c - '0') }
+    if c >= 'a' && c <= 'f' { return .Some(c - 'a' + 10) }
+    if c >= 'A' && c <= 'F' { return .Some(c - 'A' + 10) }
+    .None
+}
+
+pub fn encode_query(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' {
+            out.push_byte(c)
+        } else if c == ' ' {
+            out.push_byte('+')
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex_digit(c / 16))
+            out.push_byte(hex_digit(c % 16))
+        }
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+priv fn decode_percent(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '%' && i + 2 < text.len() && hex_value(text.byte(i + 1)) is .Some(high) && hex_value(text.byte(i + 2)) is .Some(low) {
+            out.push_byte(high * 16 + low)
+            i += 3
+        } else {
+            out.push_byte(c)
+            i += 1
+        }
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+/// Turns typed text into an address: a URL, an internal page or a search.
+pub fn destination(input: str) -> str {
+    let text: str = input.trim().clone()
+    if text.is_empty() {
+        return HOME.clone()
+    }
+    if text.starts_with("http://") || text.starts_with("https://") || text.starts_with("blood:") {
+        return text
+    }
+    if !text.contains(" ") && (text.contains(".") || text.starts_with("localhost")) {
+        return "https://$text"
+    }
+    let q = encode_query(text)
+    "$SEARCH$q"
+}
+
+/// Search results link through a redirect that carries the real address.
+pub fn unwrap_redirect(url: str) -> str {
+    if !url.contains("duckduckgo.com") || !url.contains("uddg=") {
+        return url.clone()
+    }
+    for part in url.replace("?", "&").split("&") {
+        if part.starts_with("uddg=") {
+            let target = decode_percent(part[5..part.len()].clone())
+            if target.starts_with("http://") || target.starts_with("https://") {
+                return target
+            }
+        }
+    }
+    url.clone()
+}
+
+/// One entry per line: address, tab, title.
+pub fn serialize(list: Vec<Entry>) -> str {
+    let out = ""
+    for e in list {
+        out.push(e.url)
+        out.push("\t")
+        out.push(e.title.replace("\t", " ").replace("\n", " ").replace("\r", " "))
+        out.push("\n")
+    }
+    out
+}
+
+pub fn deserialize(text: str) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for line in text.lines() {
+        let parts = line.split("\t")
+        if parts.len() >= 2 && !parts[0].is_empty() {
+            out.push(Entry { url: parts[0].clone(), title: parts[1].clone() })
+        }
+    }
+    out
+}

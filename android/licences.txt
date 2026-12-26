@@ -1,0 +1,185 @@
+ISORA BROWSER - PROPRIETARY LICENCE
+
+Copyright (c) 2026 the owner of the Isora Browser project ("the Owner").
+All rights reserved.
+
+This is not open source software. That its source code can be seen does not
+give anybody permission to use it, except for what is written here.
+
+1. What this covers
+
+   "Isora" means the source code, the programs, the texts, the pictures, the
+   videos, the music, the documentation, the name "Isora", "Isora Browser" and
+   the logo, in this repository and in the downloads published by the Owner,
+   except for the third-party parts of section 6.
+
+2. What you may do
+
+   a) Read the source code where the Owner publishes it.
+   b) Install and run, without changes, the programs that the Owner publishes,
+      for your own personal and non-commercial use.
+
+   This permission is free, personal, not exclusive, cannot be transferred or
+   passed on, and can be withdrawn by the Owner.
+
+3. What you may not do without the Owner's permission in writing
+
+   a) Copy, republish, share, upload elsewhere, sell, rent, lend or give Isora
+      to others, whole or in part.
+   b) Change it, translate it, or make other works or programs from it.
+   c) Build programs from its source code, or use its code, whole or in part,
+      in any other project.
+   d) Use it in a business, an organisation or a paid service.
+   e) Use the name, the logo or the look of Isora, or pretend to be Isora or to
+      have its approval.
+   f) Decompile the programs or go around their protections.
+   g) Use it to train, test or feed artificial intelligence models, or to make
+      data sets.
+   h) Remove or change this licence or the notices of authorship.
+
+4. Limits that the law or the platform set
+
+   Nothing here takes away rights that the law gives you and that cannot be
+   given up. If you see Isora on GitHub, you also have the rights that GitHub's
+   Terms of Service give to its users over what is public there, such as
+   viewing and forking it inside GitHub, and no others.
+
+5. What you send
+
+   If you send the Owner code, texts or ideas for Isora, you state that they
+   are yours to give, and you give the Owner permission, for ever, everywhere
+   and without payment, to use, change, publish, sell and license them in any
+   way.
+
+6. Third-party parts
+
+   Some parts belong to others and keep their own licences, which this one does
+   not change or limit. They are listed in THIRD_PARTY.md, with their texts in
+   THIRD_PARTY_LICENSES.txt and engine/page/LICENSE.chromium.
+
+7. End
+
+   If you break any of these terms, your permission ends at once, and you must
+   stop using Isora and delete your copies.
+
+8. No warranty
+
+   ISORA IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
+   AS FAR AS THE LAW ALLOWS, THE OWNER IS NOT LIABLE FOR ANY DAMAGE OR LOSS THAT
+   COMES FROM ISORA OR FROM ITS USE.
+
+For any other use, ask the Owner first through the page of the project.
+
+======================================================================
+THIRD-PARTY PARTS OF THE ANDROID PROGRAM
+======================================================================
+
+Licences of the software inside Isora.
+
+Blood v0.0.21
+
+MIT License
+
+Copyright (c) 2026 Anomaly
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+// Copyright 2015 The Chromium Authors
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are
+// met:
+//
+//    * Redistributions of source code must retain the above copyright
+// notice, this list of conditions and the following disclaimer.
+//    * Redistributions in binary form must reproduce the above
+// copyright notice, this list of conditions and the following disclaimer
+// in the documentation and/or other materials provided with the
+// distribution.
+//    * Neither the name of Google LLC nor the names of its
+// contributors may be used to endorse or promote products derived from
+// this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+// ---- gradient_color.blood comes from css_gradient_value.cc, which has this notice:
+//
+//
+// Copyright (C) 2008 Apple Inc.  All rights reserved.
+// Copyright (C) 2015 Google Inc. All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions
+// are met:
+// 1. Redistributions of source code must retain the above copyright
+//    notice, this list of conditions and the following disclaimer.
+// 2. Redistributions in binary form must reproduce the above copyright
+//    notice, this list of conditions and the following disclaimer in the
+//    documentation and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY APPLE COMPUTER, INC. ``AS IS'' AND ANY
+// EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+// PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE COMPUTER, INC. OR
+// CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+// EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+// PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+// PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
+// OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//
+
+// ---- font_match.blood comes from font_selection_algorithm.cc, which has this notice:
+//
+//
+// Copyright (C) 2017 Apple Inc. All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions
+// are met:
+// 1. Redistributions of source code must retain the above copyright
+//    notice, this list of conditions and the following disclaimer.
+// 2. Redistributions in binary form must reproduce the above copyright
+//    notice, this list of conditions and the following disclaimer in the
+//    documentation and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS''
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+// THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+// PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS
+// BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
+// THE POSSIBILITY OF SUCH DAMAGE.
+//

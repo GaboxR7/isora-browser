@@ -1,0 +1,473 @@
+namespace motor
+
+// What WebView2 calls back. A listener is an object of COM: a table of functions,
+// which are the `isora_*` below, how many hold it, what it is for, the page it
+// belongs to, a number, the two halves of its name and another face of it. Windows
+// calls these functions by their address, which the program itself exports.
+// Nothing here may wait: WebView2 does not go on until it is answered.
+
+const L_TABLE: u32 = 0
+const L_HELD: u32 = 1
+const L_KIND: u32 = 2
+const L_PAGE: u32 = 3
+const L_NUMBER: u32 = 4
+const L_NAME: u32 = 5
+const L_NAME_END: u32 = 6
+const L_OTHER: u32 = 7
+
+/// What a listener is for. The last one are the options that Chromium starts
+/// with, which it asks for.
+const ON_HOME_MADE: u64 = 1
+const ON_FRAME_MADE: u64 = 2
+const ON_SCRIPT_KEPT: u64 = 3
+const ON_KEY: u64 = 4
+const ON_FULL: u64 = 5
+const ON_CONTENT: u64 = 6
+const ON_STARTS: u64 = 7
+const ON_ENDS: u64 = 8
+const ON_FAILS: u64 = 9
+const ON_DOWNLOAD: u64 = 10
+const ON_SOUND: u64 = 11
+const ON_WINDOW: u64 = 12
+const ON_WORD: u64 = 13
+const ON_CLOSES: u64 = 14
+const ON_SAID: u64 = 15
+const ON_SLEPT: u64 = 16
+const ON_FOUND: u64 = 17
+const ON_SAVED: u64 = 18
+const ON_CLEARED: u64 = 19
+/// Those of a download (`loads.blood`), and then those of the extensions
+/// (`guests.blood`): the list of them, and that one went, changed or came.
+const ON_BYTES: u64 = 20
+const ON_STATE: u64 = 21
+const ON_LIST: u64 = 22
+const ON_OUT: u64 = 23
+const ON_TURNED: u64 = 24
+const ON_IN: u64 = 25
+const ON_OPTIONS: u64 = 30
+
+/// The name of what is listened to, in two halves.
+priv fn name_of(kind: u64) -> Vec<u64> {
+    match kind {
+        1 => [0x4BD2C9D84E8A3389, 0x4DC16CEE4F12B5B6]
+        2 => [0x4260C9B76C4819F3, 0x8CF6E7BDF5C92781]
+        3 => [0x47B59B11B99369F3, 0x17EAFC95788E6FBC]
+        4 => [0x41A8FA79B29C7E28, 0xB2DC761C8165448E]
+        5 => [0x45BEAFEFE45D98B1, 0x737F8628776CAF8B]
+        6 => [0x4910F2BE364471E7, 0x4B1CD57720D7BABD]
+        7 => [0x432BF36D9ADBE429, 0xE376BD1F88F8DC9D]
+        8 => [0x4F981C49D33A35BF, 0x1CFE33056E00AB93]
+        9 => [0x42D9990B79E0AEA4, 0xF1C75B2ECC0F1DAA]
+        10 => [0x41CAC396EFEDC989, 0x2457A545F807F783]
+        11 => [0x49FA2F4B5DEF109A, 0x2833519EC311F6B7]
+        12 => [0x4989C81CD4C185FE, 0x5156ABA73F2DAF97]
+        13 => [0x49FA00E657213F19, 0xD2CB1EA08E89078E]
+        14 => [0x486B092F5C19E9E0, 0x3930913182CAFAAF]
+        15 => [0x4BCACC6749511172, 0xCCC4F41271132399]
+        16 => [0x46059D1700F206A7, 0xE392E14D8E4EF691]
+        17 => [0x5BD944B06A90ECAF, 0xFBE97BE16719078F]
+        18 => [0x5C348169E24B07E3, 0x3C6A9478647F4A99]
+        19 => [0x49B21D1DE9710A06, 0xE56A84356F223482]
+        20 => [0x4264D94C828E8AB6, 0x51620D171752EF9C]
+        21 => [0x4BA97EDE81336594, 0xDD585BA9F0AC71BF]
+        22 => [0x4601F107FCE16A1C, 0xD025AE4049FC758B]
+        23 => [0x4BB19B188E41909A, 0xBE507A460F93DF8C]
+        24 => [0x421F7FAD30C186CE, 0xB8DD71F0EAA8BCA3]
+        25 => [0x4AB682B9DF1AAB27, 0x148C39497A01E8AA]
+        30 => [0x47661E9A2FDE08A8, 0xC5D1B9CEA995058C]
+        _ => [0, 0]
+    }
+}
+
+/// The face of the options that the extensions are in.
+const MORE_OPTIONS: Vec<u64> = [0x42A0C84F57D29CC3, 0xDE79E1D5FBEFE2B0]
+
+/// The version of WebView2 that this was written for, which it asks for.
+const WRITTEN_FOR: str = "145.0.3800.47"
+
+/// The tables: that of the listeners, that of the options and that of their other
+/// face, one after the other.
+const TABLES: str = "ask keep drop heard ask keep drop args none tongue none version none no none ask keep drop yes none"
+const OPTIONS_AT: u64 = 4
+const MORE_AT: u64 = 15
+
+/// Makes the tables once for each window. 0 if some function is not found.
+priv fn tables(window: u64) -> u64 needs { Web } {
+    let known = Web.prop(window, wide("isora.tablas"))
+    if known != 0 {
+        return known
+    }
+    let names = TABLES.split(" ")
+    let out = new_cells(names.len())
+    let program = Web.whole(0)
+    for i in 0..names.len() {
+        let found = Web.find(program, std.bytes.of_str("isora_${names[i]}\0"))
+        if found == 0 || out == 0 {
+            return 0
+        }
+        set_cell(out, i.to_u32(), found)
+    }
+    let _ = Web.set_prop(window, wide("isora.tablas"), out)
+    out
+}
+
+/// Makes a listener of the page `web`, held once. 0 if it cannot.
+priv fn listener(web: u64, kind: u64, number: u64) -> u64 needs { Web } {
+    made_of(web, kind, number, 0, name_of(kind))
+}
+
+priv fn made_of(web: u64, kind: u64, number: u64, table: u64, name: Vec<u64>) -> u64 needs { Web } {
+    let start = tables(cell_of(web, P_WINDOW))
+    let it = if start == 0 { 0 } else { new_cells(8) }
+    if it == 0 {
+        return 0
+    }
+    set_cell(it, L_TABLE, start + table * 8)
+    set_cell(it, L_HELD, 1)
+    set_cell(it, L_KIND, kind)
+    set_cell(it, L_PAGE, web)
+    set_cell(it, L_NUMBER, number)
+    set_cell(it, L_NAME, name[0])
+    set_cell(it, L_NAME_END, name[1])
+    // The cells of the page stay while something may still speak of them.
+    set_cell(web, P_HELD, cell_of(web, P_HELD) + 1)
+    it
+}
+
+/// The options that Chromium starts with. `let_go` has to follow.
+priv fn start_options(web: u64) -> u64 needs { Web } {
+    let it = made_of(web, ON_OPTIONS, 0, OPTIONS_AT, name_of(ON_OPTIONS))
+    if it != 0 {
+        set_cell(it, L_OTHER, made_of(web, ON_OPTIONS, 0, MORE_AT, MORE_OPTIONS))
+    }
+    it
+}
+
+priv fn held_more(it: u64) -> u32 needs { Web } {
+    let held = cell_of(it, L_HELD) + 1
+    set_cell(it, L_HELD, held)
+    held.to_u32()
+}
+
+priv fn held_less(it: u64) -> u32 needs { Web } {
+    let held = cell_of(it, L_HELD) - 1
+    set_cell(it, L_HELD, held)
+    if held == 0 {
+        let other = cell_of(it, L_OTHER)
+        if other != 0 {
+            let _ = held_less(other)
+        }
+        page_less(cell_of(it, L_PAGE))
+        let _ = Web.give_back(it)
+    }
+    held.to_u32()
+}
+
+@export("isora_ask")
+pub fn isora_ask(it: u64, name: u64, out: u64) -> i32 needs { Web } {
+    if out == 0 {
+        // `E_POINTER`.
+        return -2147467261
+    }
+    let first = cell_of(name, 0)
+    let end = cell_of(name, 1)
+    let found: u64 = 0
+    // What everything is, or its own name.
+    if (first == 0 && end == 0x46000000000000C0) || (first == cell_of(it, L_NAME) && end == cell_of(it, L_NAME_END)) {
+        found = it
+    } else {
+        let other = cell_of(it, L_OTHER)
+        if other != 0 && first == cell_of(other, L_NAME) && end == cell_of(other, L_NAME_END) {
+            found = other
+        }
+    }
+    set_cell(out, 0, found)
+    if found == 0 {
+        // `E_NOINTERFACE`.
+        return -2147467262
+    }
+    let _ = held_more(found)
+    0
+}
+
+@export("isora_keep")
+pub fn isora_keep(it: u64) -> u32 needs { Web } {
+    held_more(it)
+}
+
+@export("isora_drop")
+pub fn isora_drop(it: u64) -> u32 needs { Web } {
+    held_less(it)
+}
+
+@export("isora_heard")
+pub fn isora_heard(it: u64, a: u64, b: u64) -> i32 needs { Web } {
+    hear(cell_of(it, L_PAGE), cell_of(it, L_KIND), cell_of(it, L_NUMBER), a, b)
+    0
+}
+
+// The options.
+
+/// Gives a text in the kind of memory that who asks gives back.
+priv fn give_text(out: u64, text: str) -> i32 needs { Web } {
+    let units = wide(text)
+    let at = Web.room_for(units.len() * 2)
+    set_cell(out, 0, at)
+    if at == 0 {
+        // `E_OUTOFMEMORY`.
+        return -2147024882
+    }
+    Web.write_text(at, units, units.len() * 2)
+    0
+}
+
+priv fn give_answer(out: u64, yes: bool) -> i32 needs { Web } {
+    let v: Vec<u32> = [if yes { 1 } else { 0 }]
+    Web.write_small(out, v, 4)
+    0
+}
+
+@export("isora_args")
+pub fn isora_args(it: u64, out: u64) -> i32 needs { Web } {
+    give_text(out, start_args(cell_of(cell_of(it, L_PAGE), P_HOW) % 2 == 1))
+}
+
+@export("isora_tongue")
+pub fn isora_tongue(it: u64, out: u64) -> i32 needs { Web } {
+    let name: Vec<u16> = []
+    for _ in 0..85 { name.push(0) }
+    // The language of Windows, with `LOCALE_ALLOW_NEUTRAL_NAMES`.
+    let _ = Web.tongue_name(Web.tongue().to_u32(), mut name.items.slice_mut(0, 85), 85, 0x08000000)
+    give_text(out, narrow(name))
+}
+
+@export("isora_version")
+pub fn isora_version(it: u64, out: u64) -> i32 needs { Web } {
+    give_text(out, WRITTEN_FOR)
+}
+
+@export("isora_no")
+pub fn isora_no(it: u64, out: u64) -> i32 needs { Web } {
+    give_answer(out, false)
+}
+
+@export("isora_yes")
+pub fn isora_yes(it: u64, out: u64) -> i32 needs { Web } {
+    give_answer(out, true)
+}
+
+/// Nobody changes the options.
+@export("isora_none")
+pub fn isora_none(it: u64, value: u64) -> i32 {
+    0
+}
+
+// What there is to hear.
+
+/// A small number comes in half a register: the rest may hold anything.
+priv fn low_half(v: u64) -> u64 {
+    v % 0x100000000
+}
+
+/// Whether an answer of Windows says that it went well.
+priv fn went_well(code: u64) -> bool {
+    low_half(code) < 0x80000000
+}
+
+priv fn send(web: u64, message: u32, what: u64) needs { Web } {
+    let _ = Web.post(cell_of(web, P_WINDOW), message, what, 0)
+}
+
+priv fn hear(web: u64, kind: u64, number: u64, a: u64, b: u64) needs { Web } {
+    // These go on when their page is closed.
+    if kind == ON_BYTES {
+        load_grew(web, number, a)
+        return
+    }
+    if kind == ON_STATE {
+        load_changed(web, number, a)
+        return
+    }
+    if kind >= ON_LIST && kind <= ON_IN {
+        hear_guests(web, kind, number, went_well(a), b)
+        return
+    }
+    if cell_of(web, P_CLOSED) != 0 {
+        return
+    }
+    if kind == ON_HOME_MADE || kind == ON_FRAME_MADE {
+        let ok = went_well(a) && b != 0
+        if ok {
+            let _ = tell_it(b, KEEP_IT, 0)
+            set_cell(web, if kind == ON_HOME_MADE { P_HOME } else { THE_FRAME }, b)
+        }
+        set_cell(web, P_WAITS, if ok { 1 } else { 2 })
+    } else if kind == ON_SCRIPT_KEPT {
+        set_cell(web, P_WAITS, 1)
+    } else if kind == ON_KEY {
+        // Down, alone or with Alt.
+        let how = count_it(b, KEY_KIND)
+        let what = if how == 0 || how == 2 { Web.shortcut(count_it(b, KEY_CODE), 1) } else { 0 }
+        if what != 0 {
+            let _ = tell_it(b, KEY_TAKEN, 1)
+            send(web, COMMAND, what.to_u64())
+        }
+    } else if kind == ON_FULL {
+        send(web, COMMAND, if ask_it(a, PAGE_IS_FULL) { 20 } else { 21 })
+    } else if kind == ON_CONTENT {
+        // Pages that say nothing about their background are white, as in any
+        // browser. Only the moment before the first one is dark, like the window.
+        paper(cell_of(web, THE_FRAME))
+    } else if kind == ON_STARTS {
+        starts(web, b)
+    } else if kind == ON_ENDS {
+        set_cell(web, P_LOADING, 0)
+        set_cell(web, P_FRESH, 1)
+        explain(a, b)
+    } else if kind == ON_FAILS {
+        // Chromium itself ended, not only one of its programs.
+        let out: Vec<u32> = [1]
+        if Web.call_count(b, FAIL_KIND, mut out.items.slice_mut(0, 1), 0, 0) >= 0 && out[0] == 0 {
+            set_cell(web, P_DEAD, 1)
+            send(web, WAKE, 0)
+        }
+    } else if kind == ON_DOWNLOAD {
+        // With WebView2's own notice, and in the browser's own list.
+        let _ = tell_it(b, DOWNLOAD_TAKEN, 0)
+        let how = object_of(b, DOWNLOAD_HOW)
+        if how != 0 {
+            follow_load(web, how)
+            let_go(how)
+        }
+    } else if kind == ON_SOUND {
+        send(web, WAKE, 0)
+    } else if kind == ON_WINDOW {
+        wants_window(web, b)
+    } else if kind == ON_WORD {
+        let word = narrow(units_of(b, WORD_TEXT))
+        if word == "isora:detras" {
+            set_cell(web, P_BACKGROUND, Web.now())
+        } else if word == "isora:toque" {
+            set_cell(web, P_ARRIVED, 0)
+        }
+    } else if kind == ON_CLOSES {
+        let _ = Web.end_window(cell_of(web, THE_SHELL))
+    } else if kind == ON_SAID {
+        // The answer to an earlier question is not heard.
+        if number == cell_of(web, P_QUESTION) {
+            let _ = take_text(web, P_ANSWER)
+            set_cell(web, P_ANSWER, keep_text(narrow(units_at(b))))
+            send(web, WAKE, 0)
+        }
+    } else if kind == ON_SLEPT {
+        if number == cell_of(web, P_TURN) {
+            set_cell(web, P_SLEPT, if went_well(a) && low_half(b) != 0 { 1 } else { 2 })
+            send(web, WAKE, 0)
+        }
+    }
+}
+
+priv fn paper(frame: u64) needs { Web } {
+    let face = face_of(frame, FACE_FRAME2)
+    if face != 0 {
+        let _ = tell_it(face, FRAME2_COLOR, 0xFFFFFFFF)
+        let_go(face)
+    }
+}
+
+/// A click that leads to a page our own engine shows is not followed here: the
+/// window gets its address after a `>` and opens it. WebView2 calls the pages
+/// that the window asks for clicks too, and sending those back would never end.
+priv fn starts(web: u64, args: u64) needs { Web } {
+    set_cell(web, P_LOADING, 1)
+    // Its redirections have the same number.
+    let number: Vec<u64> = [0]
+    let _ = Web.call_big(args, START_NUMBER, mut number.items.slice_mut(0, 1), 0, 0)
+    if take_cell(web, P_OURS) != 0 {
+        set_cell(web, P_NUMBER, number[0])
+        set_cell(web, P_ARRIVED, Web.now())
+    }
+    if number[0] == cell_of(web, P_NUMBER) || !ask_it(args, START_CLICKED) {
+        return
+    }
+    let newer = face_of(args, FACE_START3)
+    let how = count_it(newer, START3_KIND)
+    let_go(newer)
+    let url = narrow(units_of(args, START_ADDRESS))
+    // 2 is a new document, not going back nor loading again.
+    if how == 2 && ours_shows(web, url) {
+        let _ = put_last(web, P_POPUPS, [keep_text(">$url")])
+        let _ = tell_it(args, START_CANCEL, 1)
+    }
+}
+
+priv fn ours_shows(web: u64, url: str) -> bool needs { Web } {
+    engine_for(cell_of(web, P_HOW) % 2 == 1, url, false) != BY_CHROMIUM
+}
+
+/// A page asks for a window. It is answered once this returns, because making a
+/// page waits for WebView2, which waits for this.
+priv fn wants_window(web: u64, args: u64) needs { Web } {
+    let later = object_of(args, WINDOW_LATER)
+    if later == 0 {
+        let _ = tell_it(args, WINDOW_TAKEN, 1)
+        return
+    }
+    let _ = tell_it(args, KEEP_IT, 0)
+    if put_last(web, P_ASKED, [args, later, if ask_it(args, WINDOW_CLICKED) { 1 } else { 0 }]) {
+        let _ = Web.post(cell_of(web, THE_SHELL), ANSWER_IT, 0, 0)
+    } else {
+        refuse_window(args, later)
+    }
+}
+
+/// No window for that one.
+priv fn refuse_window(args: u64, later: u64) needs { Web } {
+    let _ = tell_it(args, WINDOW_TAKEN, 1)
+    let _ = tell_it(later, LATER_DONE, 0)
+    let_go(later)
+    let_go(args)
+}
+
+/// The window that a page is in.
+@export("isora_shell")
+pub fn isora_shell(window: u64, message: u32, w: u64, l: u64) -> i64 needs { Web } {
+    if message == ANSWER_IT || message == FIT_IT {
+        let web = Web.style(window, -21).to_u64()
+        if web != 0 {
+            if message == FIT_IT { fit_shell(web) } else { answer_windows(web) }
+        }
+        return 0
+    }
+    if message == 0x113 && w == GOODBYE_CLOCK {
+        let web = Web.style(window, -21).to_u64()
+        if web != 0 { look_for_goodbye(web) }
+        return 0
+    }
+    if message == 7 {
+        // `WM_SETFOCUS`: the keyboard is for the page, which is its child.
+        let child = Web.beside(window, 5)
+        if child != 0 {
+            let _ = Web.keys_to(child)
+        }
+    }
+    Web.usual(window, message, w, l)
+}
+
+test "small numbers and errors are read from half a register" {
+    assert went_well(0) && went_well(0xFFFFFFFF00000001) && !went_well(0x80004005) && low_half(0xFFFFFFFF00000000) == 0
+}
+
+test "a listener answers to its name and goes away with the last who holds it" {
+    provide { Web } {
+        let web = new_cells(P_CELLS)
+        set_cell(web, P_HELD, 1)
+        let it = new_cells(8)
+        set_cell(it, L_HELD, 1)
+        set_cell(it, L_PAGE, web)
+        set_cell(web, P_HELD, 2)
+        assert held_more(it) == 2 && held_less(it) == 1 && held_less(it) == 0
+        assert cell_of(web, P_HELD) == 1
+        page_less(web)
+    }
+}

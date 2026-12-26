@@ -1,0 +1,72 @@
+namespace browser
+
+/// Everything one tab remembers. The active tab lives in `State` and is copied
+/// here when the user moves to another one.
+pub struct Tab {
+    pub address: str
+    pub query: str
+    pub current: str
+    pub status: str
+    pub title: str
+    pub lines: Vec<Line>
+    pub back: Vec<str>
+    pub ahead: Vec<str>
+    pub forms: Vec<Form>
+    pub typed: Vec<str>
+}
+
+pub const MAX_TABS: u64 = 8
+
+pub fn empty_tab() -> Tab {
+    Tab { address: "", query: "", current: "", status: "", title: "", lines: [], back: [], ahead: [], forms: [], typed: [] }
+}
+
+/// Text on the tab itself.
+pub fn tab_label(title: str, current: str) -> str {
+    if current == HOME || current.is_empty() {
+        return "Nueva pestaña"
+    }
+    let text = if title.is_empty() { current.clone() } else { title.clone() }
+    let out = ""
+    let count: u64 = 0
+    for c in text.chars() {
+        if count == 18 {
+            out.push("…")
+            break
+        }
+        out.push_char(c)
+        count += 1
+    }
+    out
+}
+
+/// What is written down so the same tabs come back next time.
+pub fn session_of(s: State) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for i in 0..s.tabs.len() {
+        let url: str = if i == s.active { s.current.clone() } else { s.tabs[i].current.clone() }
+        let title: str = if i == s.active { s.title.clone() } else { s.tabs[i].title.clone() }
+        if url.starts_with("http") {
+            out.push(Entry { url: url, title: title })
+        }
+    }
+    out
+}
+
+/// Adds saved tabs without downloading them: each loads when first selected.
+pub fn restore_session(mut s: State, saved: Vec<Entry>) {
+    for e in saved {
+        if s.tabs.len() < MAX_TABS {
+            let tab = empty_tab()
+            tab.current = e.url.clone()
+            tab.address = e.url.clone()
+            tab.title = e.title.clone()
+            s.tabs.push(move tab)
+        }
+    }
+}
+
+/// A restored tab that has not been downloaded yet.
+pub fn unloaded(s: State) -> bool {
+    s.current.starts_with("http") && s.lines.is_empty() && s.status.is_empty()
+}

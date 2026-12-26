@@ -1,0 +1,78 @@
+namespace browser
+
+/// Images are fetched one at a time after the page shows, kept small and
+/// reuse the same GPU slots. Video and everything else goes to Edge.
+const MAX_IMAGES: u64 = 8
+const IMAGE_BYTES: u64 = 1_228_808
+
+pub extern service Shell {
+    fn execute(window: u64, @ptr verb: [u16], @ptr file: [u16], parameters: u64, folder: u64, show: i32) -> u64 = "ShellExecuteW";
+}
+
+pub struct Picture {
+    pub url: str
+    pub slot: u64
+    pub w: u64
+    pub h: u64
+}
+
+pub struct Decoded {
+    pub url: str
+    pub w: u64
+    pub h: u64
+    pub rgba: Vec<u8>
+}
+
+/// The first images of a page, without repeats.
+pub fn wanted_images(lines: Vec<Line>) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in lines {
+        if line.image.is_empty() || out.len() >= MAX_IMAGES {
+            continue
+        }
+        let seen = false
+        for url in out {
+            if url == line.image {
+                seen = true
+            }
+        }
+        if !seen {
+            out.push(line.image.clone())
+        }
+    }
+    out
+}
+
+priv fn little(data: Vec<u8>, at: u64) -> u64 {
+    data[at].to_u64() + data[at + 1].to_u64() * 256 + data[at + 2].to_u64() * 65536 + data[at + 3].to_u64() * 16777216
+}
+
+/// Downloads and decodes one image.
+pub fn load_picture(url: str) -> Option<Decoded> needs { WinHttp, Bridge } {
+    let data = std.bytes.Bytes.new()
+    if !download(url, mut data).is_empty() || data.is_empty() {
+        return .None
+    }
+    let input: Vec<u8> = []
+    input.reserve(data.len())
+    for i in 0..data.len() {
+        input.push(data.view_of()[i])
+    }
+    let out: Vec<u8> = []
+    out.reserve(IMAGE_BYTES)
+    for _ in 0..IMAGE_BYTES {
+        out.push(0)
+    }
+    let size = Bridge.image(input, input.len(), mut out.items.slice_mut(0, IMAGE_BYTES), IMAGE_BYTES)
+    if size < 8 {
+        return .None
+    }
+    let w = little(out, 0)
+    let h = little(out, 4)
+    let rgba: Vec<u8> = []
+    rgba.reserve(size - 8)
+    for i in 8..size {
+        rgba.push(out[i])
+    }
+    .Some(Decoded { url: url.clone(), w: w, h: h, rgba: rgba })
+}

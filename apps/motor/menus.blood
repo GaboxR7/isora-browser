@@ -1,0 +1,562 @@
+namespace motor
+
+// The menus and the commands they share with keys.
+
+/// The lines of a menu and what each one does.
+priv struct Menu {
+    text: str
+    does: Vec<u64>
+}
+
+priv fn new_menu() -> Menu {
+    Menu { text: "", does: [] }
+}
+
+priv fn add(mut m: Menu, label: str, what: u64) {
+    if !m.does.is_empty() {
+        m.text.push("\n")
+    }
+    m.text.push(label)
+    m.does.push(what)
+}
+
+priv fn line(mut m: Menu) {
+    add(mut m, "", 0)
+}
+
+/// What follows goes in a menu of its own until `outside`.
+priv fn inside(mut m: Menu, label: str) {
+    add(mut m, "\u{1}$label", 0)
+}
+
+priv fn outside(mut m: Menu) {
+    add(mut m, "\u{2}", 0)
+}
+
+/// A line with a mark if it is on.
+priv fn tick(mut m: Menu, label: str, on: bool, what: u64) {
+    add(mut m, if on { "\u{3}$label" } else { label.clone() }, what)
+}
+
+/// A line that can only be picked if it makes sense now.
+priv fn maybe(mut m: Menu, label: str, can: bool, what: u64) {
+    add(mut m, if can { label.clone() } else { "\u{4}$label" }, what)
+}
+
+/// Shows a menu and does what was picked.
+priv fn ask(mut s: State, m: Menu, x: i64, y: i64, left: bool) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let picked = menu(s, m.text, x, y, left)
+    if picked > 0 && picked <= m.does.len() && m.does[picked - 1] != 0 {
+        obey(mut s, m.does[picked - 1])
+    }
+}
+
+priv fn add_marks(s: State, mut m: Menu, folder: str) {
+    for i in 0..s.marks.len() {
+        if mark_folder(s.marks[i]) == folder {
+            add(mut m, brief(mark_name(s.marks[i]), 50), OPEN_MARK + i)
+        }
+    }
+}
+
+/// The last pages visited go to `offered`, and to the menu.
+priv fn add_past(mut s: State, mut m: Menu) needs { User } {
+    let bytes: Vec<u8> = []
+    room(mut bytes, 65536)
+    let n = User.list_past(if s.hidden { 1 } else { 0 }, 12, mut bytes.items.slice_mut(0, 65536), 65536)
+    s.offered.clear()
+    for l in text_of(bytes, n).split("\n") {
+        let parts = l.split("\t")
+        if parts.len() >= 2 {
+            add(mut m, brief(if parts[1].is_empty() { parts[0] } else { parts[1] }, 50), OFFERED + s.offered.len())
+            s.offered.push(parts[0].clone())
+        }
+    }
+}
+
+/// What can be done with the bookmarks, and all of them.
+priv fn add_kept(s: State, mut m: Menu) {
+    let url = s.tabs[s.at].loaded.url
+    maybe(mut m, if mark_of(s, url) < s.marks.len() { "\u{E735}Quitar esta página\tCtrl+D" } else { "\u{E734}Guardar esta página\tCtrl+D" }, web_page(url), TOGGLE_MARK)
+    add(mut m, "\u{E728}Administrar marcadores\tCtrl+Mayús+O", BOOKMARKS)
+    tick(mut m, "Barra de marcadores siempre visible\tCtrl+Mayús+B", s.shelf, TOGGLE_SHELF)
+    if !s.marks.is_empty() {
+        line(mut m)
+        for f in folders(s) {
+            inside(mut m, "\u{E8B7}${brief(f, 50)}")
+            add_marks(s, mut m, f)
+            outside(mut m)
+        }
+        add_marks(s, mut m, "")
+    }
+}
+
+/// The button of the bookmarks.
+priv fn marks_menu(mut s: State) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let m = new_menu()
+    add_kept(s, mut m)
+    ask(mut s, m, s.w - 78, BAR, false)
+}
+
+priv fn main_menu(mut s: State) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let url = s.tabs[s.at].loaded.url.clone()
+    let site = web_page(url)
+    let m = new_menu()
+    add(mut m, "\u{E710}Nueva pestaña\tCtrl+T", NEW_TAB)
+    add(mut m, "\u{E78B}Nueva ventana\tCtrl+N", NEW_WINDOW)
+    add(mut m, "\u{E727}Ventana de incógnito\tCtrl+Mayús+N", INCOGNITO)
+    line(mut m)
+    let web = s.tabs[s.at].web
+    let size: u32 = if web == 0 { 100 } else { page_zoom(web) }
+    inside(mut m, "\u{E71E}Zoom\t$size %")
+    maybe(mut m, "\u{E8A3}Acercar\tCtrl++", site, LARGER)
+    maybe(mut m, "\u{E71F}Alejar\tCtrl+-", site, SMALLER)
+    maybe(mut m, "Tamaño normal\tCtrl+0", site && size != 100, USUAL_SIZE)
+    line(mut m)
+    maybe(mut m, "\u{E740}Pantalla completa\tF11", web != 0, TOGGLE_FULL)
+    outside(mut m)
+    line(mut m)
+    inside(mut m, "\u{E728}Marcadores")
+    add_kept(s, mut m)
+    outside(mut m)
+    inside(mut m, "\u{E81C}Historial")
+    add(mut m, "\u{E81C}Ver todo el historial\tCtrl+H", HISTORY)
+    maybe(mut m, "\u{E7A7}Reabrir pestaña cerrada\tCtrl+Mayús+T", !s.closed.is_empty(), REOPEN_TAB)
+    if !s.closed.is_empty() {
+        line(mut m)
+        add(mut m, "\u{4}Cerradas hace poco", 0)
+        let k = s.closed.len()
+        while k > 0 && s.closed.len() - k < 8 {
+            k -= 1
+            add(mut m, brief(seen_url(s.closed[k]), 50), REOPENED + k)
+        }
+    }
+    line(mut m)
+    add(mut m, "\u{4}Últimas páginas", 0)
+    add_past(mut s, mut m)
+    outside(mut m)
+    add(mut m, "\u{E896}Descargas\tCtrl+J", DOWNLOADS)
+    inside(mut m, "\u{EA86}Extensiones")
+    add(mut m, "Gestionar extensiones", EXTENSIONS)
+    s.offered.push(CHROME_STORE.clone())
+    add(mut m, "Visitar la tienda de Chrome", OFFERED + s.offered.len() - 1)
+    outside(mut m)
+    line(mut m)
+    maybe(mut m, "\u{E721}Buscar en la página\tCtrl+F", site, FIND)
+    maybe(mut m, "\u{E749}Imprimir\tCtrl+P", site, PRINT)
+    maybe(mut m, "\u{E74E}Guardar página\tCtrl+S", site, SAVE)
+    inside(mut m, "\u{EC7A}Más herramientas")
+    maybe(mut m, "Administrador de tareas\tMayús+Esc", any_web(s) != 0, TASKS)
+    maybe(mut m, "Herramientas para desarrolladores\tF12", site, TOOLS)
+    maybe(mut m, "Ver código fuente\tCtrl+U", site, SOURCE)
+    if site && !video_site(url) {
+        line(mut m)
+        add(mut m, if web == 0 { "Ver este sitio con Chromium" } else { "Ver este sitio con el motor ligero" }, SWAP_ENGINE)
+    }
+    outside(mut m)
+    line(mut m)
+    add(mut m, "\u{E74D}Borrar datos de navegación\tCtrl+Mayús+Supr", CLEARING)
+    add(mut m, "\u{E713}Configuración", SETTINGS)
+    add(mut m, "\u{E7E8}Salir", QUIT)
+    ask(mut s, m, s.w - 8, BAR, false)
+}
+priv fn folder_menu(mut s: State, folder: str, x: i64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let m = new_menu()
+    for f in folders(s) {
+        if brief(f, 24) == folder {
+            add_marks(s, mut m, f)
+        }
+    }
+    ask(mut s, m, x, BAR + SHELF - 4, true)
+}
+
+/// The bookmarks that did not fit in their bar.
+priv fn more_marks_menu(mut s: State) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let m = new_menu()
+    let from = if s.chips.is_empty() { 0 } else { s.chips[s.chips.len() - 1].mark + 1 }
+    let shown: Vec<str> = []
+    for i in 0..s.marks.len() {
+        let folder = mark_folder(s.marks[i])
+        if folder.is_empty() {
+            if i >= from { add(mut m, brief(mark_name(s.marks[i]), 50), OPEN_MARK + i) }
+        } else if !is_among(shown, folder) {
+            if i >= from {
+                inside(mut m, "\u{E8B7}${brief(folder, 50)}")
+                add_marks(s, mut m, folder)
+                outside(mut m)
+            }
+            shown.push(folder)
+        }
+    }
+    ask(mut s, m, s.w - 8, BAR + SHELF - 4, false)
+}
+
+priv fn tabs_menu(mut s: State) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let m = new_menu()
+    for i in 0..s.tabs.len() {
+        tick(mut m, brief(s.tabs[i].title, 60), i == s.at, SHOW_TAB + i)
+    }
+    line(mut m)
+    maybe(mut m, "Reabrir pestaña cerrada\tCtrl+Mayús+T", !s.closed.is_empty(), REOPEN_TAB)
+    ask(mut s, m, 6, STRIP - 2, true)
+}
+
+/// What there is to know about the site, at the left of its address.
+priv fn site_menu(mut s: State) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let url = s.tabs[s.at].loaded.url.clone()
+    let m = new_menu()
+    if url.starts_with("https://") {
+        add(mut m, "\u{4}La conexión es segura", 0)
+    } else if url.starts_with("http://") {
+        add(mut m, "\u{4}La conexión no es segura: no escribas contraseñas", 0)
+    } else {
+        add(mut m, "\u{4}Una página de Isora", 0)
+    }
+    if web_page(url) {
+        add(mut m, if s.tabs[s.at].web == 0 { "\u{4}Se ve con el motor ligero" } else { "\u{4}Se ve con Chromium" }, 0)
+        line(mut m)
+        add(mut m, "\u{E71B}Copiar la dirección", COPY_ADDRESS)
+        if !video_site(url) {
+            add(mut m, if s.tabs[s.at].web == 0 { "Ver este sitio con Chromium" } else { "Ver este sitio con el motor ligero" }, SWAP_ENGINE)
+        }
+    }
+    line(mut m)
+    add(mut m, "\u{E74D}Borrar cookies y datos…", CLEARING)
+    ask(mut s, m, address_x(s), BAR - 2, true)
+}
+
+priv fn tab_menu(mut s: State, i: u64, x: i64, y: i64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let does = TAB_DOES + 8 * i
+    let count = s.tabs.len()
+    let site = web_page(s.tabs[i].loaded.url)
+    let m = new_menu()
+    add(mut m, "\u{E710}Nueva pestaña a la derecha", does + NEXT_TO)
+    line(mut m)
+    add(mut m, "\u{E72C}Volver a cargar\tCtrl+R", does + RELOAD_TAB)
+    maybe(mut m, "\u{E8C8}Duplicar", site, does + TWIN)
+    add(mut m, if s.tabs[i].pinned { "\u{E77A}No fijar" } else { "\u{E718}Fijar" }, does + PIN)
+    maybe(mut m, if s.tabs[i].sound == 2 { "\u{E767}Activar el sonido" } else { "\u{E74F}Silenciar" }, s.tabs[i].web != 0, does + SILENCE)
+    line(mut m)
+    add(mut m, "\u{E711}Cerrar\tCtrl+W", does + CLOSE_IT)
+    maybe(mut m, "Cerrar las otras pestañas", count > 1, does + CLOSE_OTHERS)
+    maybe(mut m, "Cerrar las pestañas a la derecha", i + 1 < count, does + CLOSE_RIGHT)
+    line(mut m)
+    maybe(mut m, "Reabrir pestaña cerrada\tCtrl+Mayús+T", !s.closed.is_empty(), REOPEN_TAB)
+    ask(mut s, m, x, y, true)
+}
+
+/// The right button: on a tab, the address, a bookmark or a page of ours. The
+/// pages of Chromium have its own menu.
+priv fn right_click(mut s: State, x: i64, y: i64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    if y < bar_height(s) {
+        let part = bar_part(s, x, y)
+        if part >= CHIPS {
+            let chip = s.chips[part - CHIPS].clone()
+            if chip.url.is_empty() {
+                folder_menu(mut s, chip.label, chip.x)
+                return
+            }
+            s.offered.clear()
+            s.offered.push(chip.url.clone())
+            s.offered.push("blood:marcadores?editar=${encode_query(chip.url)}")
+            let m = new_menu()
+            add(mut m, "\u{E8A7}Abrir en una pestaña nueva", OFFERED_TAB)
+            add(mut m, "\u{E71B}Copiar la dirección", COPIED)
+            line(mut m)
+            add(mut m, "\u{E70F}Editar…", OFFERED + 1)
+            tick(mut m, "Mostrar siempre la barra de marcadores", s.shelf, TOGGLE_SHELF)
+            add(mut m, "\u{E728}Administrador de marcadores", BOOKMARKS)
+            ask(mut s, m, x, y, true)
+        } else if part >= TABS {
+            tab_menu(mut s, part % 1000, x, y)
+        } else if part == ADDRESS {
+            if !(s.focus is .Address) {
+                obey(mut s, FOCUS_ADDRESS)
+            }
+            let m = new_menu()
+            maybe(mut m, "\u{E8C6}Cortar\tCtrl+X", s.all && !s.text.is_empty(), CUT)
+            maybe(mut m, "\u{E8C8}Copiar\tCtrl+C", s.all && !s.text.is_empty(), COPY_IT)
+            add(mut m, "\u{E77F}Pegar\tCtrl+V", PASTE)
+            add(mut m, "Pegar e ir", PASTE_AND_GO)
+            line(mut m)
+            add(mut m, "Seleccionar todo\tCtrl+A", SELECT_ALL)
+            ask(mut s, m, x, y, true)
+        } else if y >= BAR {
+            let m = new_menu()
+            tick(mut m, "Mostrar siempre la barra de marcadores", s.shelf, TOGGLE_SHELF)
+            add(mut m, "\u{E728}Administrador de marcadores", BOOKMARKS)
+            ask(mut s, m, x, y, true)
+        }
+        return
+    }
+    let url = s.tabs[s.at].loaded.url.clone()
+    let m = new_menu()
+    let link = link_at(s, x, y - bar_height(s) + s.tabs[s.at].scroll)
+    if link != 0 {
+        let href = s.tabs[s.at].loaded.page.doc.attr(link, "href") ?? ""
+        let target = unwrap_redirect(resolve(url, href.trim()))
+        if web_page(target) {
+            s.offered.clear()
+            s.offered.push(target)
+            add(mut m, "\u{E8A7}Abrir en una pestaña nueva", OFFERED_TAB)
+            add(mut m, "\u{E71B}Copiar la dirección del enlace", COPIED)
+            line(mut m)
+        }
+    }
+    maybe(mut m, "\u{E72B}Atrás\tAlt+Flecha izquierda", !s.tabs[s.at].back.is_empty(), GO_BACK)
+    maybe(mut m, "\u{E72A}Adelante\tAlt+Flecha derecha", s.can_go_ahead, GO_AHEAD)
+    add(mut m, "\u{E72C}Volver a cargar\tCtrl+R", RELOAD_IT)
+    if web_page(url) {
+        line(mut m)
+        add(mut m, "\u{E74E}Guardar como…\tCtrl+S", SAVE)
+        add(mut m, "\u{E749}Imprimir…\tCtrl+P", PRINT)
+        add(mut m, "\u{E721}Buscar…\tCtrl+F", FIND)
+        line(mut m)
+        add(mut m, "Ver código fuente de la página\tCtrl+U", SOURCE)
+        add(mut m, "Inspeccionar\tF12", TOOLS)
+    }
+    ask(mut s, m, x, y, true)
+}
+
+// ---- What they do ----
+
+/// Shows one of the browser's own pages: its tab if there is one, this one if
+/// nothing is in it, or a new one.
+priv fn open_own(mut s: State, url: str) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].loaded.url.split("?")[0] == url {
+            show_tab(mut s, i)
+            visit(mut s, url, false, STAY)
+            return
+        }
+    }
+    if s.tabs[s.at].loaded.url == HOME {
+        go(mut s, url)
+    } else {
+        new_tab(mut s, url, false)
+    }
+}
+
+/// Makes the page again if it is the one shown and starts with `url`.
+priv fn renew_page(mut s: State, url: str) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let here = s.tabs[s.at].loaded.url.clone()
+    if here.starts_with(url) && s.tabs[s.at].coming == 0 {
+        let y = s.tabs[s.at].scroll
+        let focus = s.focus
+        visit(mut s, here, false, STAY)
+        move_to(mut s, y)
+        // Whoever is typing an address goes on.
+        if focus is .Address {
+            s.focus = .Address
+        }
+    }
+}
+
+/// Reads the settings that the window uses.
+priv fn take_settings(mut s: State) needs { User } {
+    s.shelf = setting("barra") == "si"
+    s.house = setting("casa") == "si"
+    s.search = setting("busca")
+    s.search_name = setting("busca-nombre")
+    s.bar = true
+}
+
+priv fn setting(name: str) -> str needs { User } {
+    let bytes: Vec<u8> = []
+    room(mut bytes, 512)
+    let n = User.setting(std.bytes.of_str(name), name.len(), mut bytes.items.slice_mut(0, 512), 512)
+    if n > 512 { "" } else { text_of(bytes, n) }
+}
+
+/// What typed text leads to, with the search engine that was chosen.
+priv fn meant(s: State, text: str) -> str {
+    let url = destination(text)
+    if url.starts_with(SEARCH) && !s.search.is_empty() { "${s.search}${url[SEARCH.len()..url.len()]}" } else { url }
+}
+
+/// Follows a link of our own pages that does something: only from them.
+priv fn own_order(mut s: State, url: str) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let from = s.tabs[s.at].loaded.url.clone()
+    if !from.starts_with("blood:") {
+        return
+    }
+    let top = false
+    if url.starts_with("blood:orden?") {
+        let what = number(url[12..url.len()].clone())
+        if what >= EXTENSION && what < OFFERED {
+            obey(mut s, what)
+        }
+    } else if url.starts_with("blood:hacer?") {
+        let query: str = url[12..url.len()].clone()
+        let asked = value_of(query, "que") ?? ""
+        let order: u32 = if asked == "bajada-parar" { LOAD_CANCEL } else if asked == "bajada-pausa" { LOAD_PAUSE } else if asked == "bajada-sigue" { LOAD_RESUME } else { 0 }
+        if order != 0 {
+            order_load(s.window, number(value_of(query, "i") ?? ""), order)
+        }
+        let next = User.act(std.bytes.of_str(query), query.len())
+        if next % 2 == 1 {
+            let _ = renew_marks(mut s)
+        }
+        if next / 2 % 2 == 1 {
+            take_settings(mut s)
+        }
+        top = next / 64 % 2 == 1
+        if next / 32 % 2 == 1 {
+            add_extension(s, "importadas")
+        }
+        if next / 8 % 4 != 0 {
+            clear_kept(any_web(s), s.window, bar_pixels(s), how_of(s), next.to_u64())
+        }
+        if next / 4 % 2 == 1 {
+            visit(mut s, "blood:marcadores", false, STAY)
+            return
+        }
+    }
+    renew_page(mut s, "blood:")
+    if top {
+        move_to(mut s, 0)
+    }
+}
+
+priv fn do_with_tab(mut s: State, i: u64, what: u64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    if i >= s.tabs.len() {
+        return
+    }
+    if what == NEXT_TO || what == TWIN {
+        let url = if what == TWIN { s.tabs[i].loaded.url.clone() } else { HOME.clone() }
+        new_tab(mut s, url, what == TWIN && s.tabs[i].web != 0)
+        let to = std.num.max(i + 1, pins(s))
+        if to < s.at {
+            move_tab(mut s, s.at, to)
+            s.at = to
+        }
+    } else if what == RELOAD_TAB {
+        show_tab(mut s, i)
+        reload(mut s)
+    } else if what == PIN {
+        // The pinned ones stay together at the left.
+        let pinned = pins(s)
+        let was = s.tabs[i].pinned
+        s.tabs[i].pinned = !was
+        let to = if was { pinned - 1 } else { pinned }
+        let current = s.at
+        move_tab(mut s, i, to)
+        if current == i {
+            s.at = to
+        } else if i < current && to >= current {
+            s.at = current - 1
+        } else if i > current && to <= current {
+            s.at = current + 1
+        }
+    } else if what == SILENCE {
+        if s.tabs[i].web != 0 {
+            s.tabs[i].mind.muted = s.tabs[i].sound != 2
+            page_mute(s.tabs[i].web, s.tabs[i].mind.muted)
+            s.bar = true
+        }
+    } else if what == CLOSE_IT {
+        close_tab(mut s, i)
+    } else {
+        let k = s.tabs.len()
+        while k > 0 {
+            k -= 1
+            if k > i || (what == CLOSE_OTHERS && k < i && !s.tabs[k].pinned) {
+                close_tab(mut s, k)
+            }
+        }
+    }
+}
+
+/// Opens, copies or brings back one of the addresses that a menu offered, or
+/// takes a line of the list under the address.
+priv fn take_offer(mut s: State, what: u64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    if what >= TAKE_LINE {
+        if what - TAKE_LINE < s.lines.len() {
+            go(mut s, s.lines[what - TAKE_LINE].url.clone())
+        }
+    } else if what >= OVER_LINE {
+        if s.line_over != what - OVER_LINE {
+            s.line_over = what - OVER_LINE
+            draw_list(mut s)
+        }
+    } else if what >= REOPENED {
+        let k = what - REOPENED
+        if k < s.closed.len() {
+            let url = s.closed[k].clone()
+            let _ = try s.closed.remove(k)
+            new_tab(mut s, url, false)
+        }
+    } else {
+        let k = (what - OFFERED) % 200
+        if k >= s.offered.len() {
+            return
+        }
+        let url = s.offered[k].clone()
+        if what >= COPIED {
+            User.copy(s.window, std.bytes.of_str(url), url.len())
+        } else if what >= OFFERED_TAB {
+            open_behind(mut s, url)
+        } else if url.starts_with("blood:") && s.tabs[s.at].loaded.url != HOME {
+            new_tab(mut s, url, false)
+        } else {
+            go(mut s, url)
+        }
+    }
+}
+
+priv fn obey_more(mut s: State, what: u64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let url = s.tabs[s.at].loaded.url.clone()
+    if what == NEW_WINDOW || what == INCOGNITO {
+        User.new_window(if what == INCOGNITO { 1 } else { 0 }, std.bytes.of_str(""), 0)
+    } else if what == TOGGLE_SHELF {
+        let text = if s.shelf { "barra\tno" } else { "barra\tsi" }
+        User.set(std.bytes.of_str(text), text.len())
+        take_settings(mut s)
+        renew_page(mut s, "blood:ajustes")
+    } else if what == BOOKMARKS {
+        open_own(mut s, "blood:marcadores")
+    } else if what == CLEARING {
+        open_own(mut s, "blood:borrar")
+    } else if what == SETTINGS {
+        open_own(mut s, "blood:ajustes")
+    } else if what == EXTENSIONS {
+        open_own(mut s, "blood:extensiones")
+    } else if what == LIST_TABS {
+        tabs_menu(mut s)
+    } else if what == MAIN_MENU {
+        main_menu(mut s)
+    } else if what == TASKS {
+        if any_web(s) != 0 {
+            page_tasks(any_web(s))
+        }
+    } else if what == SOURCE {
+        if web_page(url) {
+            new_tab(mut s, "view-source:$url", true)
+        }
+    } else if what >= FIND && what <= USUAL_SIZE {
+        let does: Vec<u32> = [15, 16, 17, 18, 20, 21, 22]
+        if s.tabs[s.at].web != 0 {
+            do_in(s.tabs[s.at].web, does[what - FIND])
+        } else if web_page(url) {
+            // Our own engine cannot: Chromium loads the page and then does it.
+            visit(mut s, url, true, STAY)
+            s.after = does[what - FIND]
+        }
+    } else if what == COPY_ADDRESS {
+        User.copy(s.window, std.bytes.of_str(url), url.len())
+    } else if what == CUT || what == COPY_IT {
+        typed(mut s, if what == CUT { 24 } else { 3 })
+    } else if what == PASTE {
+        typed(mut s, 22)
+    } else if what == PASTE_AND_GO {
+        go(mut s, meant(s, pasted(s.window)))
+    } else if what == SELECT_ALL {
+        typed(mut s, 1)
+    } else if what == GO_BACK {
+        go_back(mut s)
+    } else if what == GO_AHEAD {
+        go_ahead(mut s)
+    } else if what == RELOAD_IT {
+        reload(mut s)
+    }
+}

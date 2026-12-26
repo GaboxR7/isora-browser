@@ -1,0 +1,136 @@
+namespace motor
+
+// The downloads that are under way: what WebView2 tells of each one goes to the
+// list of the user (`user.rs`), and what the user asks of it goes to WebView2.
+
+/// What the window knows of them: the first of the list, and when it was last
+/// told. Each one has its number and the download itself.
+const LOADS_FIRST: u32 = 0
+const LOADS_TOLD: u32 = 1
+const LOAD_ID: u32 = 1
+const LOAD_ITSELF: u32 = 2
+
+/// Longest address that is kept: one may be the whole file.
+const MOST_ADDRESS: u64 = 2000
+
+priv fn loads_of(window: u64) -> u64 needs { Web } {
+    let name = wide("isora.bajadas")
+    let known = Web.prop(window, name)
+    if known != 0 {
+        return known
+    }
+    let base = new_cells(2)
+    let _ = Web.set_prop(window, name, base)
+    base
+}
+
+/// Follows a download that starts.
+priv fn follow_load(web: u64, how: u64) needs { Web } {
+    let window = cell_of(web, P_WINDOW)
+    let units = units_of(how, LOAD_ADDRESS)
+    let url = if units.len() > MOST_ADDRESS { "" } else { narrow(units) }
+    let line = "$url\t${narrow(units_of(how, LOAD_PATH))}"
+    let id = Web.load_new(std.bytes.of_str(line), line.len(), big_it(how, LOAD_TOTAL))
+    let base = loads_of(window)
+    if base != 0 && put_last(base, LOADS_FIRST, [id, how]) {
+        let _ = tell_it(how, KEEP_IT, 0)
+    }
+    listen_as(web, how, LOAD_ON_BYTES, ON_BYTES, id)
+    listen_as(web, how, LOAD_ON_STATE, ON_STATE, id)
+    tell_window(window, true)
+}
+
+/// Tells the window that something about the downloads changed; what grows,
+/// only twice a second.
+priv fn tell_window(window: u64, always: bool) needs { Web } {
+    let base = loads_of(window)
+    let now = Web.now()
+    if always || now >= cell_of(base, LOADS_TOLD) + 500 {
+        if base != 0 {
+            set_cell(base, LOADS_TOLD, now)
+        }
+        let _ = Web.post(window, COMMAND, 26, 0)
+    }
+}
+
+priv fn load_grew(web: u64, id: u64, how: u64) needs { Web } {
+    Web.load_grew(id, big_it(how, LOAD_BYTES))
+    tell_window(cell_of(web, P_WINDOW), false)
+}
+
+/// As the list has it: 0 under way, 1 done, 2 it did not end.
+priv fn load_state(state: u32, why: u32) -> u32 {
+    if state == LOAD_COMPLETE { 1 } else if state == LOAD_CUT && why != LOAD_USER_PAUSED { 2 } else { 0 }
+}
+
+priv fn load_changed(web: u64, id: u64, how: u64) needs { Web } {
+    let window = cell_of(web, P_WINDOW)
+    let state = count_it(how, LOAD_STATE)
+    let now = load_state(state, count_it(how, LOAD_WHY))
+    let path = narrow(units_of(how, LOAD_PATH))
+    Web.load_told(id, now, if state == LOAD_CUT && now == 0 { 1 } else { 0 }, std.bytes.of_str(path), path.len())
+    if now != 0 {
+        forget_load(loads_of(window), id)
+    }
+    tell_window(window, true)
+}
+
+/// Lets go of a download that ended.
+priv fn forget_load(base: u64, id: u64) needs { Web } {
+    let before = base
+    while before != 0 {
+        let node = cell_of(before, 0)
+        if node != 0 && cell_of(node, LOAD_ID) == id {
+            set_cell(before, 0, cell_of(node, 0))
+            let_go(cell_of(node, LOAD_ITSELF))
+            let _ = Web.give_back(node)
+            return
+        }
+        before = node
+    }
+}
+
+priv fn load_of(base: u64, id: u64) -> u64 needs { Web } {
+    let node = cell_of(base, LOADS_FIRST)
+    while node != 0 && cell_of(node, LOAD_ID) != id {
+        node = cell_of(node, 0)
+    }
+    cell_of(node, LOAD_ITSELF)
+}
+
+/// Stops one, for a while or for good, or goes on with it.
+priv fn order_load(window: u64, id: u64, what: u32) needs { Web } {
+    let how = load_of(loads_of(window), id)
+    if how == 0 {
+        return
+    }
+    // What it tells meanwhile may take it out of the list.
+    let _ = tell_it(how, KEEP_IT, 0)
+    let _ = tell_it(how, what, 0)
+    // WebView2 cancels it, but answers that it failed and tells nothing more.
+    if what == LOAD_CANCEL {
+        let path = narrow(units_of(how, LOAD_PATH))
+        Web.load_told(id, 2, 0, std.bytes.of_str(path), path.len())
+        forget_load(loads_of(window), id)
+        tell_window(window, true)
+    }
+    let_go(how)
+}
+
+test "how a download is" {
+    assert load_state(0, 0) == 0 && load_state(LOAD_COMPLETE, 0) == 1 && load_state(LOAD_CUT, LOAD_USER_PAUSED) == 0 && load_state(LOAD_CUT, 26) == 2
+}
+
+test "downloads leave the list in any order" {
+    provide { Web } {
+        let base = new_cells(2)
+        for i in 1..4u64 { let _ = put_last(base, LOADS_FIRST, [i, 0]) }
+        forget_load(base, 2)
+        forget_load(base, 9)
+        assert cell_of(cell_of(base, 0), LOAD_ID) == 1 && cell_of(cell_of(cell_of(base, 0), 0), LOAD_ID) == 3
+        forget_load(base, 1)
+        forget_load(base, 3)
+        assert cell_of(base, 0) == 0 && load_of(base, 1) == 0
+        let _ = Web.give_back(base)
+    }
+}

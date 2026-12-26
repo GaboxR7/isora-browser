@@ -1,0 +1,426 @@
+// What the standards say about transforms, the order of painting and the style
+// that elements have by themselves.
+
+namespace page
+
+const UNITS: Units = Units { em: 16, root: 16, vw: 1000, vh: 700 }
+
+/// Where (x, y) goes with a `transform` around the corner of a 200 by 100 box.
+priv fn goes(value: str, x: i64, y: i64) -> str {
+    let q = turned(matrix_of(value, 200, 100, UNITS), 0, 0, x, y)
+    "${q.x},${q.y}"
+}
+
+priv fn numbers_of(value: str) -> Vec<i64> {
+    let m = matrix_of(value, 200, 100, UNITS)
+    [m.a, m.b, m.c, m.d, m.e, m.f]
+}
+
+priv fn stays(value: str) -> bool {
+    numbers_of(value) == [ONE, 0, 0, ONE, 0, 0]
+}
+
+test "the last function written is the first one applied" {
+    assert goes("rotate(90deg) translate(10px)", 0, 0) == "0,10"
+    assert goes("translate(10px) rotate(90deg)", 0, 0) == "10,0"
+    assert goes("translate(10px,5px) scale(2,3)", 1, 1) == "12,8"
+    assert goes("scale(2,3) translate(10px,5px)", 1, 1) == "22,18"
+    // The example of section 3 of the standard.
+    assert goes("translate(-10px, -20px) scale(2) rotate(45deg)", 10, 0) == "4,-6"
+    assert numbers_of("matrix(1, 2, 3, 4, 5, 6)") == [ONE, 2 * ONE, 3 * ONE, 4 * ONE, 5000, 6000]
+    assert goes("matrix(1,2,3,4,5,6)", 10, 100) == "315,426"
+}
+
+test "skews slide one axis along the other" {
+    assert goes("skewX(45deg)", 0, 10) == "10,10" && goes("skewX(45deg)", 10, 0) == "10,0"
+    assert goes("skewY(45deg)", 10, 0) == "10,10" && goes("skew(45deg)", 0, 10) == "10,10"
+    // Not the same as one after the other.
+    assert numbers_of("skew(45deg,45deg)") == [ONE, ONE, ONE, ONE, 0, 0]
+    assert numbers_of("skewX(45deg) skewY(45deg)") == [2 * ONE, ONE, ONE, ONE, 0, 0]
+    assert tangent(-30000) == -577350 && tangent(135000) == 0 - ONE && tangent(0) == 0
+    // It has no end at 90 degrees, and nothing breaks.
+    assert tangent(90000) == MOST && tangent(-90000) == 0 - MOST
+    assert turned(matrix_of("skewX(90deg)", 9, 9, UNITS), 0, 0, 3, 900).x == FAR
+}
+
+test "angles in every unit" {
+    for one in ["90deg", "100grad", ".25turn", "0.25TURN", "1.5707963rad", "450deg", "-270deg", "9e1deg", "calc(45deg * 2)", "calc(.5turn - 90deg)", "calc(100grad)"] {
+        assert goes("rotate($one)", 10, 0) == "0,10"
+    }
+    assert angle("1rad") == .Some(57296) && angle("calc(1rad)") == .Some(57296)
+    assert angle("0") == .Some(0) && angle("90") is .None && angle("90px") is .None && angle("calc(90px)") is .None
+    // Exact where it matters, and to a hundred-millionth in the rest.
+    assert sine(0) == 0 && sine(90000) == FINE && sine(180000) == 0 && cosine(90000) == 0 && cosine(180000) == 0 - FINE
+    for off in [sine(30000), 0 - sine(210000), cosine(60000), sine(-330000)] {
+        assert off > 499999990 && off < 500000010
+    }
+    assert sine(45000) > 707106771 && sine(45000) < 707106791 && sine(45001) >= sine(45000)
+}
+
+test "space is seen from the front" {
+    assert numbers_of("rotateX(60deg)") == [ONE, 0, 0, 500000, 0, 0] && numbers_of("rotateY(60deg)") == [500000, 0, 0, ONE, 0, 0]
+    assert numbers_of("rotate3d(0, 0, -5, 90deg)") == numbers_of("rotate(-90deg)") && numbers_of("rotate3d(3,0,0,60deg)") == numbers_of("rotateX(60deg)")
+    // Half a turn around the diagonal changes x for y.
+    assert goes("rotate3d(1,1,0,180deg)", 30, 7) == "7,30"
+    assert stays("translateZ(50px)") && stays("scaleZ(3)") && stays("perspective(500px)") && stays("perspective(none)") && stays("rotate3d(0,0,0,45deg)")
+    assert numbers_of("translate3d(10px, 50%, 9px)") == [ONE, 0, 0, ONE, 10000, 50000] && numbers_of("scale3d(2,3,4)") == [2 * ONE, 0, 0, 3 * ONE, 0, 0]
+    assert numbers_of("matrix3d(1,2,0,0, 3,4,0,0, 0,0,1,0, 5,6,7,1)") == numbers_of("matrix(1,2,3,4,5,6)")
+    assert numbers_of("matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,8,0,0,2)") == [500000, 0, 0, 500000, 4000, 0]
+}
+
+test "one wrong function spoils a transform" {
+    for one in ["", "none", "spin(3deg)", "rotate(45)", "rotate(45px)", "rotate()", "rotate(1deg,2deg)", "scale(2px)", "scale(1,2,3)", "scale()", "translate(5)", "translate(5px,,6px)", "translate3d(1px,2px)", "translate3d(1px,2px,3%)", "translateX(1px,2px)", "translateW(1px)", "matrix(1,2,3,4,5)", "matrix(1,2,3,4,5px,6)", "matrix3d(1,2,3,4,5,6)", "perspective(-1px)", "skewX(1deg,2deg)", "10px", "(", ")", "translate(", "scale(2) translate(9px) wobble(1)", "scale(2),scale(2)", "scale(2) 7"] {
+        assert stays(one)
+    }
+    // CSS closes what is left open at the end, and does not look at capitals.
+    assert goes("TRANSLATEX(10PX) Scale(2", 1, 1) == "12,2"
+    assert numbers_of("matrix(1e0, 6.1e-17, -0, +1, 1e1, .5)") == [ONE, 0, 0, ONE, 10000, 500]
+    assert numbers_of("translate(calc(50% - 10px), -1em)") == [ONE, 0, 0, ONE, 90000, -16000]
+}
+
+priv fn origin_text(value: str) -> str {
+    let o = origin_of(value, 200, 100, UNITS)
+    "${o.x},${o.y}"
+}
+
+test "origins in either order" {
+    assert origin_text("") == "100,50" && origin_text("center") == "100,50" && origin_text("50% 50%") == "100,50"
+    assert origin_text("top left") == "0,0" && origin_text("left top") == "0,0"
+    assert origin_text("bottom right") == "200,100" && origin_text("right bottom") == "200,100"
+    assert origin_text("center left") == "0,50" && origin_text("center right") == "200,50" && origin_text("top center") == "100,0" && origin_text("center top") == "100,0"
+    assert origin_text("top") == "100,0" && origin_text("left") == "0,50" && origin_text("30px") == "30,50"
+    assert origin_text("10% 20px 5px") == "20,20" && origin_text("LEFT 1em") == "0,16" && origin_text("30px bottom") == "30,100" && origin_text("top left 9px") == "0,0"
+    // Not valid: a length cannot change places, and z cannot be a percentage.
+    for one in ["top 10px", "10px left", "left left", "top bottom", "0 0 5%", "0 0 0 0", "auto", "7"] {
+        assert origin_text(one) == "100,50"
+    }
+}
+
+priv fn rect_text(r: Rect) -> str {
+    "${r.x0},${r.y0},${r.x1},${r.y1}"
+}
+
+test "extents are turned first and then cut" {
+    let l = Layout { items: [], reach: [], fields: [], height: 0, turns: [matrix_of("scale(2)", 9, 9, UNITS), matrix_of("rotate(90deg)", 9, 9, UNITS)] }
+    let i = Item { paint: .Fill, x: 10, y: 20, w: 30, h: 40, color: 0 }
+    assert rect_text(extent(l, i)) == "10,20,40,60"
+    i.clip = Rect { x0: 0, y0: 25, x1: 35, y1: 1000 }
+    assert rect_text(extent(l, i)) == "10,25,35,60"
+    i.turn = 2
+    i.ox = 10
+    i.oy = 20
+    i.clip = EVERYWHERE
+    assert rect_text(extent(l, i)) == "-30,20,10,50"
+    // The clip is of the page: it is not turned again.
+    i.clip = Rect { x0: -10, y0: 0, x1: 5, y1: 30 }
+    assert rect_text(extent(l, i)) == "-10,20,5,30"
+    i.turn = 1
+    i.clip = Rect { x0: 500, y0: 500, x1: 600, y1: 600 }
+    let none = extent(l, i)
+    assert none.x0 == none.x1 && none.y0 == none.y1
+    // Text hangs from its baseline.
+    let t = extent(l, Item { paint: .Text, x: 0, y: 100, w: 50, h: 20, color: 0 })
+    assert t.y0 <= 80 && t.y1 > 100 && t.y1 < 120
+    assert rect_text(turned_rect(l.turns[0], 10, 10, Rect { x0: 0, y0: 10, x1: 20, y1: 15 })) == "-10,10,30,20"
+}
+
+test "numbers of any size are held back" {
+    let huge = "99999999999999999999999999999999999999"
+    let far: i64 = 9_000_000_000_000_000_000
+    for one in ["scale($huge) scale($huge) translate(${huge}px,${huge}%) rotate(${huge}turn) scale($huge)", "matrix($huge,-$huge,$huge,$huge,-$huge,$huge) matrix(-$huge,-$huge,$huge,-$huge,$huge,$huge)", "scale(1e999999999999) scale(-1e300)", "scale(1e-999999999999)", "matrix3d($huge,1,1,1,1,$huge,1,1,1,1,1,1,$huge,$huge,1,.000001)", "rotate3d($huge,1e-6,-$huge,${huge}rad)", "skew(${huge}deg,89.999999deg) skew(90deg,90deg) skew(-90deg,270deg)", "translate(calc($huge * ${huge}px),calc(1% * $huge))", "rotate(calc(${huge}turn * $huge))", "perspective(${huge}em)"] {
+        for size in [0i64, 1, 100000, far, 0 - far] {
+            let m = matrix_of(one, size, size, UNITS)
+            let r = turned_rect(m, far, 0 - far, Rect { x0: 0 - far, y0: far, x1: far, y1: 0 - far })
+            assert r.x0 >= 0 - FAR && r.x1 <= FAR && r.y0 >= 0 - FAR && r.y1 <= FAR
+            let o = origin_of("${huge}px ${huge}%", size, size, UNITS)
+            assert o.x <= FAR * 100
+        }
+    }
+    let l = Layout { items: [], reach: [], fields: [], height: 0, turns: [matrix_of("scale($huge)", 1, 1, UNITS)] }
+    let e = extent(l, Item { paint: .Text, x: far, y: 0 - far, w: far, h: far, color: 0, turn: 1, ox: 0 - far, oy: far })
+    assert e.x1 <= FAR && e.y0 >= 0 - FAR
+}
+
+test "a transform of 20000 functions" {
+    let long = ""
+    let mixed_up = ""
+    for _ in 0..5000u64 {
+        long.push("translateX(1px) rotate(90deg) scale(1) rotate(-90deg)")
+        mixed_up.push("scale(3) skewX(80deg) rotate(77deg) translate(1e9px,-99%)")
+    }
+    assert numbers_of(long) == [ONE, 0, 0, ONE, 5000000, 0]
+    let m = matrix_of(mixed_up, 50, 50, UNITS)
+    assert m.a <= MOST && m.a >= 0 - MOST && m.f <= MOST && m.f >= 0 - MOST
+    assert stays("$long oops(1)")
+    let deep = ""
+    for _ in 0..20000u64 {
+        deep.push("calc(")
+    }
+    assert stays("translate($deep") && stays("rotate($deep") && stays("scale($deep")
+}
+
+test "transform soup never traps" (seed: u64) {
+    let pieces: Vec<str> = ["matrix(", "matrix3d(", "translate(", "translate3d(", "rotate(", "rotate3d(", "scale(", "skew(", "skewY(", "perspective(", "calc(", ")", ")", ")", ",", ",", " ", "1", "-7.5", "1e9", "1e-9", "999999999999999999999", "0", "px", "%", "deg", "turn", "rad", "em", "+", "*", "/", "\u{e9}", "left", "top", "-", ".", "e"]
+    let value = soup(seed, pieces, 40)
+    let m = matrix_of(value, 300, 200, UNITS)
+    let q = turned(m, 150, 100, 7, 7)
+    let o = origin_of(value, 300, 200, UNITS)
+    assert q.x <= FAR && q.y <= FAR && o.x <= FAR * 100
+    let _ = angle(value)
+}
+
+// ---- Painting ----
+
+const LAYERS: str = "div,i,b,u,s{display:block;height:10px;background:red;position:relative}.w1{width:1px}.w2{width:2px}.w3{width:3px}.w4{width:4px}.w5{width:5px}.w6{width:6px}.in{position:static}.neg{z-index:-1}.low{z-index:-2}.zero{z-index:0}.one{z-index:1}.two{z-index:2}.top{z-index:99}"
+
+/// The widths of the boxes of a page, from the back to the front.
+priv fn painted(source: str) -> str {
+    let l = provide { FixedFonts } { lay_out(made(source, LAYERS), 1000, 700) }
+    let out = ""
+    for i in l.items {
+        if i.paint is .Fill { out.push("${i.w} ") }
+    }
+    out.trim().clone()
+}
+
+test "every level is painted in its turn" {
+    assert painted("<i class='w1 two'></i><i class='w2 one'></i><i class='w3'></i><b class='w4 in'></b><i class='w5 neg'></i><i class='w6 low'></i>") == "6 5 4 3 2 1"
+    // `auto` and 0 are one level, and equal levels go in tree order.
+    assert painted("<i class='w1 zero'></i><i class='w2'></i><i class='w3 zero'></i>") == "1 2 3"
+    assert painted("<i class='w1 one'></i><i class='w2 neg'></i><i class='w3 one'></i><i class='w4 neg'></i>") == "2 4 1 3"
+}
+
+test "a context keeps what is inside of it" {
+    // The 99 is only among its own, and the box of the context is behind its -2.
+    assert painted("<div class='w1 one'><b class='w2 in'></b><i class='w3 top'></i><i class='w4 low'></i></div><i class='w5 two'></i>") == "1 4 2 3 5"
+    assert painted("<div class='w1 one'><div class='w2 neg'><i class='w3 neg'></i><i class='w4 one'></i></div></div><div class='w5 neg'></div>") == "5 1 2 3 4"
+}
+
+test "a position alone is not a context" {
+    // What is stacked inside goes with the levels of the page.
+    assert painted("<div class=w1><i class='w2 neg'></i><i class='w3 one'></i><b class='w4 in'></b></div><div class=w5></div>") == "2 1 4 5 3"
+    assert painted("<div class=w1><i class='w2 neg'></i></div><b class='w3 in'></b>") == "2 3 1"
+}
+
+test "opacity, transforms and fixed boxes are contexts" {
+    let s = Style { position: .Relative }
+    assert is_stacked(s) && !is_context(s) && !is_stacked(Style {}) && !is_stacked(Style { z: 5, z_auto: false })
+    s.z_auto = false
+    assert is_context(s) && is_context(Style { opacity: 999 }) && is_context(Style { transform: 1 }) && is_context(Style { position: .Fixed })
+    assert !is_context(Style { position: .Absolute }) && is_stacked(Style { position: .Absolute }) && is_stacked(Style { opacity: 0 })
+    for one in ["opacity:.9", "transform:translateX(0)"] {
+        // Their `z-index` does not count without a position.
+        assert painted("<div class='w1 in' style='$one;z-index:5'><i class='w2 neg'></i><i class='w3 top'></i></div><i class='w4'></i>") == "1 2 3 4"
+    }
+}
+
+test "the background of the page is behind everything" {
+    for style in ["", "position:relative", "position:relative;z-index:3", "opacity:.5"] {
+        assert painted("<body style='margin:0;background:blue;$style'><i class='w1 neg'></i><b class='w2 in'></b></body>") == "1000 1 2"
+    }
+    // When `html` has its own, `body` is one more box.
+    assert painted("<html style='background:blue'><body style='background:red;width:500px'><i class='w1 neg'></i></body></html>") == "1000 1 500"
+}
+
+priv fn once_each(order: Vec<u64>, count: u64) -> bool {
+    let seen: Vec<bool> = []
+    for _ in 0..count {
+        seen.push(false)
+    }
+    for i in order {
+        if i >= count || seen[i] { return false }
+        seen[i] = true
+    }
+    order.len() == count
+}
+
+/// `count` elements, one inside the other, all with the same style.
+priv fn nested(count: u64, s: Style) -> Page {
+    let doc = dom.Document.new()
+    let styles: Vec<Style> = [Style {}]
+    let inside = dom.NONE
+    // From the deepest one out.
+    for _ in 0..count {
+        let node = doc.create_element("div")
+        styles.push(s)
+        try { if inside != dom.NONE { doc.append_child(node, inside)? } } catch { dom.HierarchyError { .. } => { assert false } }
+        inside = node
+    }
+    try { doc.append_child(0, inside)? } catch { dom.HierarchyError { .. } => { assert false } }
+    Page { doc: doc, styles: styles, grids: [], media: [], canvas: 0 }
+}
+
+test "20000 positioned elements, one inside the other" {
+    let count: u64 = 20000
+    // One thing in the flow and then two of each, from the outer one, which is
+    // the last node.
+    let of: Vec<u64> = [0]
+    for i in 0..count {
+        of.push(count - i)
+        of.push(count - i)
+    }
+    let all = of.len()
+    for level in [0i64, 1, -1] {
+        let p = nested(count, Style { position: .Relative, z: level, z_auto: level == 0 })
+        let order = paint_order(p, of)
+        assert once_each(order, all)
+        if level < 0 {
+            // The deepest is behind all the others.
+            assert order[0] == all - 2 && order[1] == all - 1 && order[all - 1] == 0
+        } else {
+            assert order[0] == 0 && order[1] == 1 && order[all - 1] == all - 1
+        }
+    }
+}
+
+test "whatever the layers are, everything is painted once" (seed: u64) {
+    let tags: Vec<str> = ["<div class='w1 one'>", "<div class='w2 neg'>", "<div class=w3>", "<div class='w4 in' style='opacity:.5'>", "<b class=in>", "</div>", "</div>", "</b>", "<i class=top></i>", "a"]
+    let p = made(soup(seed, tags, 60), LAYERS)
+    p.live = seed % 2 == 1
+    let of: Vec<u64> = []
+    for i in 0..200u64 {
+        // Also nodes that do not exist.
+        of.push((seed % 1000003 * (i + 7)) % (p.doc.nodes.len() + 3))
+    }
+    assert once_each(paint_order(p, of), of.len()) && paint_order(p, []).is_empty()
+}
+
+// ---- The style of the browser ----
+
+test "every rule of the browser is understood" {
+    let opened: u64 = 0
+    for i in 0..BROWSER_CSS.len() {
+        if BROWSER_CSS.byte(i) == '{' { opened += 1 }
+    }
+    let sheet = css.parse(BROWSER_CSS)
+    assert sheet.rules.len() == opened
+    for r in sheet.rules {
+        assert !r.declarations.is_empty()
+    }
+}
+
+/// The style of the first `selector` of a page without styles.
+priv fn plain_style(source: str, selector: str) -> Style {
+    let p = prepare(html.parse(source), [], 1000)
+    let found = css.select(p.doc, 0, selector)
+    assert !found.is_empty()
+    p.styles[found[0]]
+}
+
+test "headings, lists and code by themselves" {
+    let h = plain_style("<h1>a</h1>", "h1")
+    assert h.font.size == 32 && h.font.bold && h.margin.t.px == 21 && h.margin.l.px == 0
+    assert plain_style("<h4>a</h4>", "h4").margin.b.px == 21 && plain_style("<h6>a</h6>", "h6").font.size == 11
+    let list = "<ul><li><ol><li><ul><li>a</ul></ol></ul>"
+    assert plain_style(list, "ul").margin.t.px == 16 && plain_style(list, "ol").margin.t.px == 0 && plain_style(list, "ul").padding.l.px == 40
+    assert plain_style(list, "ul").bullets == 1 && plain_style(list, "ol").bullets == 2 && plain_style(list, "ol ul").bullets == 4
+    assert plain_style("<pre><code>a</code></pre>", "code").font.size == 13 && plain_style("<code>a</code>", "code").font.size == 13
+    let link = plain_style("<a href=x>a</a>", "a")
+    assert link.color == 0xFF0000EE && link.underline && !plain_style("<a>a</a>", "a").underline
+    assert plain_style("<blockquote>a", "blockquote").margin.l.px == 40
+}
+
+test "what is not shown by itself" {
+    assert drawn("<details><summary>a</summary><p>b</p></details>", "summary,p{margin:0}") == "\u{25BA} @0 a@20 "
+    assert drawn("<details open><summary>a</summary><p>b</p></details>", "") == "\u{25BC} @0 a@20 b@0 "
+    assert drawn("<details><summary>a</summary></details>", "summary{list-style:none}") == "a@0 "
+    assert drawn("<details><summary>a</summary></details>", "summary{display:block}") == "a@0 "
+    assert drawn("<dialog>a</dialog><noscript>b</noscript><canvas>c</canvas><p popover>d</p><input type=hidden value=e>f", "") == "f@0 "
+    assert drawn("<table><form><tr><td>a</td></tr></form></table>", "td{padding:0}") == "a@0 "
+}
+
+priv fn field_size(source: str) -> str {
+    let l = provide { FixedFonts } { lay_out(made(source, ""), 1000, 700) }
+    "${l.fields[0].x},${l.fields[0].w},${l.fields[0].h}"
+}
+
+test "form controls have their measures" {
+    assert field_size("<input>") == "0,155,21" && field_size("<input type=search>") == "0,153,21"
+    assert field_size("<textarea></textarea>") == "0,167,36"
+    assert field_size("<input type=color>") == "0,50,27"
+    assert drawn("<input type=checkbox>", "").starts_with("[4,3,13,13] ") && drawn("<input type=radio>", "") == "[5,3,13,13] "
+    // Its words, 7 of padding and 1 of border on each side.
+    assert field_size("<input type=submit value=abcd>") == "0,56,21"
+    let b = plain_style("<div style='text-align:right;font-weight:bold;color:red'><button>a</button></div>", "button")
+    assert b.font.size == 13 && !b.font.bold && b.color == 0xFF000000 && b.align is .Center && b.background == 0xFFEFEFEF && b.radius == 3
+    assert drawn("<hr>", "") == "[0,8,1000,1] [0,9,1000,1] [0,8,1,2] [999,8,1,2] "
+}
+
+const DOT: str = "td,p{padding:0;margin:0}.p{position:absolute;width:5px;height:5px;background:red}"
+
+test "a box out of the flow follows what it was in" {
+    // CSS 2, 10.3.7 and 10.6.4: without `left` or `top`, where it would have been.
+    assert drawn("<table><tr><td><i></i><br>b<br>c</td><td><div class=p></div></td></tr></table>", DOT).contains("[10,27,5,5]")
+    assert drawn("<div style='display:flex;justify-content:center'><div style='width:100px'><div class=p></div></div></div>", DOT) == "[450,0,5,5] "
+    assert drawn("<p>ab<b class=p></b>cd</p>", DOT) == "ab@0 cd@20 [20,0,5,5] "
+    assert drawn("<p>ab <b class=p></b></p>", DOT) == "ab@0 [20,0,5,5] "
+    assert drawn("<p>ab<b class=p style='display:block'></b>cd</p>", DOT) == "ab@0 cd@20 [0,18,5,5] "
+    assert drawn("<p style='text-align:center'><b class=p></b></p>", DOT) == "[500,0,5,5] "
+    assert drawn("<p>a</p><div><div class=p></div></div><p>b</p>", DOT) == "a@0 b@0 [0,18,5,5] "
+    // Written or not, it takes no space.
+    assert drawn("<p style='text-align:right'>ab <b class=p></b></p>", DOT) == "ab@980 [1000,0,5,5] "
+}
+
+test "a box out of the flow has the space that is left" {
+    assert drawn("<div class=p>aaaa bbbb cccc</div>", "${DOT}.p{left:900px;width:auto;height:auto}").contains("[900,0,100,36]")
+    assert drawn("<div class=p>aaaa bbbb cccc</div>", "${DOT}.p{left:100px;width:auto;height:auto}").contains("[100,0,140,18]")
+}
+
+test "what is cut is cut for boxes out of the flow too" {
+    let p = made("<div class=a><div class=p></div></div>", "${DOT}.a{position:relative;overflow:hidden;width:50px;height:50px}.p{left:48px;top:3px}")
+    let l = provide { FixedFonts } { lay_out(p, 1000, 700) }
+    let seen = false
+    for i in l.items {
+        if i.paint is .Fill {
+            seen = true
+            assert i.x == 48 && i.clip.x1 == 50 && i.clip.y1 == 50
+        }
+    }
+    assert seen
+}
+
+test "tables hold what is inside" {
+    assert drawn("<table><tr><td>abcdefghij</td></tr></table>", "${DOT}table{width:50px;background:red}").contains("[0,0,100,18]")
+    assert drawn("<table><tr><td>abcdefghij</td></tr></table>", "${DOT}td{width:50px;background:red}").contains("[0,0,100,18]")
+    assert drawn("<table><tr><td>ab</td></tr></table>", "${DOT}table{width:50px;background:red}").contains("[0,0,50,18]")
+}
+
+test "what sticks stays in its place and goes above" {
+    assert drawn("<div class=s></div><div class=t></div>", ".s{position:sticky;top:50px;height:5px;margin-bottom:-5px;background:red}.t{height:9px;background:blue}") == "[0,0,1000,9] [0,0,1000,5] "
+}
+
+test "a table without rows has one" {
+    // CSS 2, 17.2.1. The first cell takes what the others leave.
+    let list = "<ul><li><div class=a>ab cd</div><i class=b>x</i></li></ul>"
+    let style = "ul{margin:0;padding:0;width:200px}li{display:table;background:red}div,i{display:table-cell}.a{width:100%}"
+    assert drawn(list, style) == "[0,0,200,18] ab cd@0 x@190 "
+    assert drawn("<div style='display:table'><b class=c>ab</b><b class=c>c</b><p style='display:table-row'><b class=c>d</b></p></div>", ".c{display:table-cell}") == "ab@0 c@20 d@0 "
+}
+
+test "a page can be worked out again after its tree changes" {
+    let p = made("<details><summary>a</summary><p>b</p></details><q>c</q>", "p{margin:0}")
+    let doc = p.doc.clone()
+    let .Some(node) = doc.query(0, "details") else { assert false }
+    doc.set_attr(node, "open", "")
+    let again = prepare(move doc, ["body,p{margin:0}"], 1000)
+    let l = provide { FixedFonts } { lay_out(again, 1000, 700) }
+    let words: Vec<str> = []
+    for i in l.items {
+        if i.paint is .Text { words.push(i.text.clone()) }
+    }
+    assert words == ["\u{25BC} ", "a", "b", "\"", "c", "\""]
+    // Where to click to close it.
+    assert l.fields.len() == 1 && l.fields[0].h == 18
+}
+
+test "auto margins centre a box between two sides" {
+    // CSS 2, 10.3.7 and 10.6.4.
+    let box = "div{position:relative;width:200px;height:100px}i{position:absolute;background:red;width:20px;height:10px;"
+    assert drawn("<div><i></i></div>", "${box}inset:0;margin:auto}") == "[90,45,20,10] "
+    assert drawn("<div><i></i></div>", "${box}left:0;right:0;top:0;margin-left:auto}") == "[180,0,20,10] "
+    assert drawn("<div><i></i></div>", "${box}left:0;top:0;margin:auto}") == "[0,0,20,10] "
+    assert drawn("<div><i>ab</i></div>", "${box}left:0;right:0;top:0;height:18px;width:auto}") == "[0,0,200,18] ab@0 "
+    assert drawn("<div><i>ab</i></div>", "${box}left:0;right:0;top:0;height:18px;width:fit-content;margin:auto}") == "[90,0,20,18] ab@90 "
+    // As a dialog of the browser is.
+    assert drawn("<dialog open>ab</dialog>", "dialog{border:0;padding:0;background:red}") == "[490,0,20,18] ab@490 "
+}

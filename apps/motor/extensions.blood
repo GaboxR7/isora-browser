@@ -1,0 +1,160 @@
+namespace motor
+
+// The menu of the extensions. `extensions.rs` gets them from their stores and
+// `guests.blood` puts them into Chromium; they only work in the pages of `Web`.
+
+const CHROME_STORE: str = "https://chromewebstore.google.com/"
+const EDGE_STORE: str = "https://microsoftedge.microsoft.com/addons/"
+
+// What `EXTENSION + 8 * i + what` does. The first three are for `extensions.rs`.
+const TURN_ON: u64 = 0
+const TURN_OFF: u64 = 1
+const TAKE_OUT: u64 = 2
+const RENEW: u64 = 3
+const OPTIONS: u64 = 4
+const PANEL: u64 = 5
+
+struct Extension {
+    id: str
+    name: str
+    on: bool
+    /// Its pages, or "".
+    options: str
+    panel: str
+}
+
+/// Reads what `bb_extensions` writes: a line for each one.
+priv fn extensions_in(text: str) -> Vec<Extension> {
+    let out: Vec<Extension> = []
+    for line in text.split("\n") {
+        let parts = line.split("\t")
+        if parts.len() == 5 {
+            out.push(Extension { id: parts[0].clone(), name: parts[1].clone(), on: parts[2] == "1", options: parts[3].clone(), panel: parts[4].clone() })
+        }
+    }
+    out
+}
+
+priv fn installed(s: State) -> Vec<Extension> needs { User } {
+    let bytes: Vec<u8> = []
+    room(mut bytes, 65536)
+    let n = User.extensions(if s.hidden { 1 } else { 0 }, mut bytes.items.slice_mut(0, 65536), 65536)
+    extensions_in(text_of(bytes, std.num.min(n, 65536)))
+}
+
+/// A page of `Web` that is open, through which Chromium is reached, or 0.
+priv fn any_web(s: State) -> u64 {
+    if s.tabs[s.at].web != 0 {
+        return s.tabs[s.at].web
+    }
+    for t in s.tabs {
+        if t.web != 0 { return t.web }
+        if t.kept != 0 { return t.kept }
+    }
+    0
+}
+
+/// Downloads the extension of a store's page, or the one with that name.
+priv fn add_extension(s: State, url: str) needs { User, Web } {
+    let version = chromium_version()
+    User.extension_add(s.session, s.window, if s.hidden { 1 } else { 0 }, std.bytes.of_str(url), url.len(), std.bytes.of_str(version), version.len())
+}
+
+/// Asks about those that were downloaded, and gives them to Chromium.
+priv fn ready_extensions(s: State) needs { User, Web } {
+    let web = any_web(s)
+    let bytes: Vec<u8> = []
+    room(mut bytes, 16384)
+    let n = User.extension_ready(if web != 0 { 1 } else { 0 }, s.window, if s.hidden { 1 } else { 0 }, mut bytes.items.slice_mut(0, 16384), 16384)
+    for id in text_of(bytes, n).split("\n") {
+        if !id.is_empty() {
+            welcome_guest(web, id, true)
+        }
+    }
+}
+
+priv fn use_extension(mut s: State, i: u64, what: u64) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let all = installed(s)
+    if i >= all.len() {
+        return
+    }
+    let id = all[i].id.clone()
+    if what == RENEW {
+        add_extension(s, id)
+    } else if what == OPTIONS || what == PANEL {
+        let file = if what == OPTIONS { all[i].options.clone() } else { all[i].panel.clone() }
+        if !file.is_empty() {
+            new_tab(mut s, "chrome-extension://$id/$file", true)
+        }
+    } else if what <= TAKE_OUT {
+        User.extension_do(if s.hidden { 1 } else { 0 }, std.bytes.of_str(id), id.len(), what.to_u32())
+        // Without a page it is done when the next one opens.
+        let web = any_web(s)
+        if web != 0 {
+            agree_on_guests(web)
+        }
+    }
+}
+
+/// What can be done with one of them.
+priv fn extension_menu(mut s: State, i: u64, e: Extension) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let lines = ""
+    let does: Vec<u64> = []
+    if e.on && !e.panel.is_empty() {
+        lines.push("Abrir\n")
+        does.push(PANEL)
+    }
+    if e.on && !e.options.is_empty() {
+        lines.push("Opciones\n")
+        does.push(OPTIONS)
+    }
+    lines.push(if e.on { "Apagar\n" } else { "Encender\n" })
+    does.push(if e.on { TURN_OFF } else { TURN_ON })
+    lines.push("\u{E72C}Actualizar\n\u{E74D}Quitar de Isora")
+    does.push(RENEW)
+    does.push(TAKE_OUT)
+    let picked = menu(s, lines, s.w - 40, BAR, false)
+    if picked > 0 && picked <= does.len() {
+        obey(mut s, EXTENSION + 8 * i + does[picked - 1])
+    }
+}
+
+priv fn extensions_menu(mut s: State) needs { WinHttp, Bridge, Gdi, User, Player, Web, page.Fonts } {
+    let all = installed(s)
+    let url = s.tabs[s.at].loaded.url.clone()
+    let here = User.extension_here(if s.hidden { 1 } else { 0 }, std.bytes.of_str(url), url.len())
+    let lines = if here == 1 { "\u{E710}Agregar esta extensión a Isora\n\n" } else if here == 2 { "\u{E72C}Actualizar esta extensión\n\n" } else { "" }
+    // Each line, with those that only separate, has its number.
+    let first: u64 = if here == 0 { 1 } else { 3 }
+    for e in all {
+        lines.push(brief(e.name, 50))
+        lines.push(if e.on { "\n" } else { "\tapagada\n" })
+    }
+    let after = first + all.len()
+    if !all.is_empty() {
+        lines.push("\n")
+        after += 1
+    }
+    lines.push("\u{E713}Gestionar extensiones\n\u{E719}Buscar en la tienda de Chrome\n\u{E719}Buscar en la tienda de Edge")
+    let picked = menu(s, lines, s.w - 40, BAR, false)
+    if picked == 0 {
+        return
+    }
+    if picked == 1 && here != 0 {
+        obey(mut s, ADD_EXTENSION)
+    } else if picked >= first && picked < first + all.len() {
+        extension_menu(mut s, picked - first, all[picked - first])
+    } else if picked == after {
+        obey(mut s, EXTENSIONS)
+    } else if picked == after + 1 {
+        new_tab(mut s, CHROME_STORE, true)
+    } else if picked == after + 2 {
+        new_tab(mut s, EDGE_STORE, true)
+    }
+}
+
+test "the list of extensions" {
+    let all = extensions_in("abc\tUno\t1\topciones.html\t\nmal\ndef\tDos\t0\t\tpanel.html\n")
+    assert all.len() == 2 && all[0].on && all[0].options == "opciones.html" && all[0].panel.is_empty()
+    assert !all[1].on && all[1].name == "Dos" && all[1].panel == "panel.html"
+}

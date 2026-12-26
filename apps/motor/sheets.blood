@@ -1,0 +1,660 @@
+namespace motor
+
+// The pages of WebView2: making them, below the bar of the window, taking them
+// to an address, asking them something and closing them. `heard.blood` has what
+// they tell, `orders.blood` the simple orders and `web.blood` when to give them.
+
+/// What is known of a page, in its cells. The first three are the page, its place
+/// in the window, and the window it is in, which goes away when it closes itself.
+const THE_PAGE: u32 = 0
+const THE_FRAME: u32 = 1
+const THE_SHELL: u32 = 2
+/// How many hold these cells: who has the page, and each of its listeners.
+const P_HELD: u32 = 3
+const P_WINDOW: u32 = 4
+/// The Chromium it lives in.
+const P_HOME: u32 = 5
+const P_LOADING: u32 = 6
+/// A page finished: what was told may be old even if it looks the same.
+const P_FRESH: u32 = 7
+/// Chromium ended.
+const P_DEAD: u32 = 8
+/// It was opened to be seen later.
+const P_BEHIND: u32 = 9
+/// The next page was asked for by the window, not by a click, and its number.
+const P_OURS: u32 = 10
+const P_NUMBER: u32 = 11
+/// The extensions are in their place, and the first page, while it waits for them.
+const P_READY: u32 = 12
+const P_FIRST: u32 = 13
+/// When the last page that the window asked for started, until it is touched:
+/// WebView2 takes those for clicks, and what they open as they start too.
+const P_ARRIVED: u32 = 14
+/// When the user asked to open something behind.
+const P_BACKGROUND: u32 = 15
+/// Addresses for the window, pages that this one opened, and windows it asked for.
+const P_POPUPS: u32 = 16
+const P_CHILDREN: u32 = 17
+const P_ASKED: u32 = 18
+/// The number of the last question, and what was answered.
+const P_QUESTION: u32 = 19
+const P_ANSWER: u32 = 20
+/// The same of being stopped: 0 not known, 1 it did, 2 it did not.
+const P_TURN: u32 = 21
+const P_SLEPT: u32 = 22
+/// 1 for the checks, 2 incognito, 4 nobody sees it yet, added.
+const P_HOW: u32 = 23
+/// Height of the bar above it.
+const P_BAR: u32 = 24
+const P_CLOSED: u32 = 25
+/// How what is being made goes: 0 not known, 1 done, 2 failed.
+const P_WAITS: u32 = 26
+/// Since when it waits for somebody to want it.
+const P_SINCE: u32 = 27
+/// How much is under way with the extensions, and the windows there were when
+/// one was taken out (`guests.blood`).
+const P_BUSY: u32 = 28
+const P_GOODBYE: u32 = 29
+const P_CELLS: u64 = 30
+
+const FOR_CHECKS: u64 = 1
+const KEEPS_NOTHING: u64 = 2
+const UNSEEN: u64 = 4
+
+/// To hold an object.
+const KEEP_IT: u32 = 1
+
+/// Messages to the window of a page: to answer who asked for a window, and to
+/// follow the size of ours (`frame.rs` sends it while a border is dragged).
+const ANSWER_IT: u32 = 0x8011
+const FIT_IT: u32 = 0x8010
+/// Only wakes the window's loop.
+const WAKE: u32 = 0x8002
+
+/// How long Chromium waits for a page that was going to be opened.
+const EARLY_FOR: u64 = 40000
+
+priv fn page_less(web: u64) needs { Web } {
+    let held = cell_of(web, P_HELD) - 1
+    set_cell(web, P_HELD, held)
+    if held == 0 {
+        let _ = Web.give_back(web)
+    }
+}
+
+/// How many pages there are: while there is one, Chromium is running.
+priv fn count_pages(window: u64, more: bool) needs { Web } {
+    let name = wide("isora.paginas")
+    let now = Web.prop(window, name)
+    let _ = Web.set_prop(window, name, if more { now + 1 } else if now > 0 { now - 1 } else { 0 })
+}
+
+priv fn web_address(url: str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// What the window may ask for: also the pages of an extension.
+priv fn known_address(url: str) -> bool {
+    web_address(url) || url.starts_with("chrome-extension://") || (url.starts_with("view-source:") && web_address(url[12..url.len()].clone()))
+}
+
+/// Programs that a page may start through a link in a new window.
+priv fn for_program(url: str) -> bool {
+    url.starts_with("mailto:") || url.starts_with("tel:") || url.starts_with("sms:")
+}
+
+/// What a new window may show at first.
+priv fn for_window(url: str) -> bool {
+    web_address(url) || url.is_empty() || url.starts_with("about:blank") || url.starts_with("blob:") || url.starts_with("data:")
+}
+
+/// Waits for WebView2, which answers through the messages of the window.
+priv fn wait_for(web: u64) -> bool needs { Web } {
+    let message: Vec<u64> = [0, 0, 0, 0, 0, 0]
+    while cell_of(web, P_WAITS) == 0 {
+        if Web.next(mut message.items.slice_mut(0, 6), 0, 0, 0) <= 0 {
+            return false
+        }
+        let _ = Web.translate(message)
+        let _ = Web.dispatch(message)
+    }
+    cell_of(web, P_WAITS) == 1
+}
+
+/// Makes a page. One that another page opens gets that page's `home`, so that both
+/// can talk: signing in with Google or paying depends on it. 0 if it cannot.
+priv fn make_page(window: u64, bar: i32, how: u64, home: u64) -> u64 needs { Web } {
+    let web = new_cells(P_CELLS)
+    if web == 0 {
+        return 0
+    }
+    set_cell(web, P_HELD, 1)
+    set_cell(web, P_WINDOW, window)
+    set_cell(web, P_BAR, std.num.max(bar, 0).to_u64())
+    set_cell(web, P_HOW, how)
+    count_pages(window, true)
+    // Clicks and keys wait until there is a page.
+    let before = Web.held(window, 1)
+    let ok = make_shell(web) && make_home(web, home) && make_frame(web)
+    if ok {
+        prepare_page(web)
+    }
+    let _ = Web.held(window, before)
+    if ok { web } else {
+        close_page(web)
+        0
+    }
+}
+
+priv fn make_shell(web: u64) -> bool needs { Web } {
+    // As many times as needed: each window of a program does it, and only once counts.
+    let _ = Web.use_objects(0, 2)
+    let program = Web.whole(0)
+    let procedure = Web.find(program, std.bytes.of_str("isora_shell\0"))
+    let name = keep_text("ISORA_PAGINA")
+    if procedure == 0 || name == 0 {
+        return false
+    }
+    // WNDCLASSEXW: size 80, drawn again when its size changes. It fails if it is
+    // there already.
+    let class: Vec<u64> = [80 + 3 * 0x100000000, procedure, 0, program, 0, 0, 0, 0, name, 0]
+    let _ = Web.class(class)
+    let _ = Web.give_back(name)
+    let area = area_of(web)
+    // A child that does not draw over its own children, and in sight or not.
+    let style: u32 = 0x42000000 + (if cell_of(web, P_HOW) / UNSEEN % 2 == 1 { 0u32 } else { 0x10000000 })
+    let shell = Web.window(0, wide("ISORA_PAGINA"), 0, style, 0, area[0], area[1], area[2], cell_of(web, P_WINDOW), 0, program, 0)
+    if shell == 0 {
+        return false
+    }
+    set_cell(web, THE_SHELL, shell)
+    let _ = Web.keep(shell, -21, web)
+    // On top of what else there is in the window.
+    let _ = Web.place(shell, 0, 0, 0, 0, 0, 0x4213)
+    true
+}
+
+/// Where a page goes: how far down, how wide and how high.
+priv fn area_of(web: u64) -> Vec<i32> needs { Web } {
+    let r: Vec<i32> = [0, 0, 0, 0]
+    let _ = Web.inside(cell_of(web, P_WINDOW), mut r.items.slice_mut(0, 4))
+    let bar = cell_of(web, P_BAR).to_i32()
+    [bar, std.num.max(r[2], 1), std.num.max(r[3] - bar, 1)]
+}
+
+/// Starts Chromium, or joins the one that is given.
+priv fn make_home(web: u64, home: u64) -> bool needs { Web } {
+    if home != 0 {
+        let _ = tell_it(home, KEEP_IT, 0)
+        set_cell(web, P_HOME, home)
+        return true
+    }
+    let folder = data_folder(cell_of(web, P_HOW) % 2 == 1)
+    let options = start_options(web)
+    let heard = listener(web, ON_HOME_MADE, 0)
+    set_cell(web, P_WAITS, 0)
+    let ok = !folder.is_empty() && options != 0 && heard != 0 && Web.start(0, wide(folder), options, heard) >= 0 && wait_for(web)
+    drop_listener(options)
+    drop_listener(heard)
+    ok
+}
+
+priv fn drop_listener(it: u64) needs { Web } {
+    if it != 0 {
+        let _ = held_less(it)
+    }
+}
+
+/// Where Chromium keeps its things.
+priv fn data_folder(hidden: bool) -> str needs { Web } {
+    let units: Vec<u16> = []
+    for _ in 0..1024 { units.push(0) }
+    let n = Web.variable(wide("LOCALAPPDATA"), mut units.items.slice_mut(0, 1024), 1024)
+    if n == 0 || n >= 1024 { "" } else { "${narrow(units)}\\${if hidden { "MotorBlood-prueba" } else { "MotorBlood" }}" }
+}
+
+/// Puts a page of that Chromium in the window.
+priv fn make_frame(web: u64) -> bool needs { Web } {
+    let newer = face_of(cell_of(web, P_HOME), FACE_HOME10)
+    let options = if newer == 0 { 0 } else { object_of(newer, HOME10_OPTIONS) }
+    let heard = listener(web, ON_FRAME_MADE, 0)
+    set_cell(web, P_WAITS, 0)
+    let ok = false
+    if options != 0 && heard != 0 {
+        let colored = face_of(options, FACE_OPTION3)
+        if colored != 0 {
+            let _ = tell_it(colored, OPTION3_COLOR, DARK)
+            let_go(colored)
+        }
+        // Another profile that keeps nothing once it is closed.
+        let _ = tell_it(options, OPTION_PRIVATE, cell_of(web, P_HOW) / KEEPS_NOTHING % 2)
+        ok = Web.call(newer, HOME10_FRAME, cell_of(web, THE_SHELL), options, heard) >= 0 && wait_for(web)
+    }
+    drop_listener(heard)
+    let_go(options)
+    let_go(newer)
+    if ok {
+        set_cell(web, THE_PAGE, object_of(cell_of(web, THE_FRAME), FRAME_PAGE))
+    }
+    ok && cell_of(web, THE_PAGE) != 0
+}
+
+/// The colour of the window: how much it covers, red, green and blue.
+const DARK: u64 = 0x0B0A0AFF
+
+/// Everything that a new page is told before it goes anywhere.
+priv fn prepare_page(web: u64) needs { Web } {
+    let page = cell_of(web, THE_PAGE)
+    let frame = cell_of(web, THE_FRAME)
+    // Dark, for the sites that ask.
+    let profile = profile_of(page)
+    let _ = tell_it(profile, PROFILE_COLORS, 2)
+    let_go(profile)
+    let sheet = face_of(frame, FACE_FRAME2)
+    let _ = tell_it(sheet, FRAME2_COLOR, DARK)
+    let_go(sheet)
+    let settings = object_of(page, PAGE_SETTINGS)
+    let _ = tell_it(settings, SET_STATUS, 0)
+    let _ = tell_it(settings, SET_MENUS, 1)
+    let _ = tell_it(settings, SET_ZOOM, 1)
+    let _ = tell_it(settings, SET_TOOLS, 1)
+    let _ = tell_it(settings, SET_SCRIPT, 1)
+    // Whether Chromium offers to keep passwords, and fills in forms.
+    let private = cell_of(web, P_HOW) / KEEPS_NOTHING % 2 == 1
+    set_face(settings, FACE_SET4, SET4_PASSWORDS, !private && kept_setting("claves") == "si")
+    set_face(settings, FACE_SET4, SET4_FILL, !private && kept_setting("autorrelleno") == "si")
+    set_face(settings, FACE_SET5, SET5_PINCH, true)
+    set_face(settings, FACE_SET6, SET6_SWIPE, false)
+    set_face(settings, FACE_SET9, SET9_REGIONS, true)
+    let_go(settings)
+    listen_to(web, page, PAGE_ON_CLOSE, ON_CLOSES)
+    listen_to(web, page, PAGE_ON_WORD, ON_WORD)
+    listen_to(web, page, PAGE_ON_FULL, ON_FULL)
+    listen_to(web, page, PAGE_ON_CONTENT, ON_CONTENT)
+    listen_to(web, page, PAGE_ON_START, ON_STARTS)
+    listen_to(web, page, PAGE_ON_END, ON_ENDS)
+    listen_to(web, page, PAGE_ON_FAIL, ON_FAILS)
+    listen_to(web, page, PAGE_ON_WINDOW, ON_WINDOW)
+    listen_to(web, frame, FRAME_ON_KEY, ON_KEY)
+    let four = face_of(page, FACE_4)
+    listen_to(web, four, PAGE4_ON_DOWNLOAD, ON_DOWNLOAD)
+    let_go(four)
+    let eight = face_of(page, FACE_8)
+    listen_to(web, eight, PAGE8_ON_SOUND, ON_SOUND)
+    let_go(eight)
+    // It has to be there before the first page.
+    let heard = listener(web, ON_SCRIPT_KEPT, 0)
+    set_cell(web, P_WAITS, 0)
+    if Web.call_text(page, PAGE_KEEP_SCRIPT, wide(BEHIND), heard, 0) >= 0 {
+        let _ = wait_for(web)
+    }
+    drop_listener(heard)
+    let _ = tell_it(frame, FRAME_DRAWN, if cell_of(web, P_HOW) / UNSEEN % 2 == 1 { 0 } else { 1 })
+    fit_shell(web)
+}
+
+/// Sets something of a newer face of an object, if it has it.
+priv fn set_face(object: u64, which: u32, what: u32, on: bool) needs { Web } {
+    let face = face_of(object, which)
+    if face != 0 {
+        let _ = tell_it(face, what, if on { 1 } else { 0 })
+        let_go(face)
+    }
+}
+
+priv fn listen_to(web: u64, object: u64, what: u32, kind: u64) needs { Web } {
+    listen_as(web, object, what, kind, 0)
+}
+
+/// The same with a number to know it by.
+priv fn listen_as(web: u64, object: u64, what: u32, kind: u64, number: u64) needs { Web } {
+    let heard = listener(web, kind, number)
+    let token: Vec<u64> = [0]
+    if heard == 0 || Web.call_one(object, what, heard, mut token.items.slice_mut(0, 1), 0) < 0 {
+        Web.note(wide("isora: no se oye $kind"))
+    }
+    drop_listener(heard)
+}
+
+/// What the pages of a Chromium share. `let_go` has to follow.
+priv fn profile_of(page: u64) -> u64 needs { Web } {
+    let face = face_of(page, FACE_13)
+    if face == 0 {
+        return 0
+    }
+    let profile = object_of(face, PAGE13_PROFILE)
+    let_go(face)
+    profile
+}
+
+/// A setting of the user (`user.rs`).
+priv fn kept_setting(name: str) -> str needs { Web } {
+    let bytes: Vec<u8> = []
+    room(mut bytes, 256)
+    let n = Web.setting(std.bytes.of_str(name), name.len(), mut bytes.items.slice_mut(0, 256), 256)
+    if n > 256 { "" } else { text_of(bytes, n) }
+}
+
+/// Gives a page the size of the window, without the bar.
+priv fn fit_shell(web: u64) needs { Web } {
+    let area = area_of(web)
+    let rect: Vec<i32> = [0, 0, area[1], area[2]]
+    let _ = Web.call_place(cell_of(web, THE_FRAME), FRAME_PLACE, rect, 0, 0)
+    // Without waiting, and without the keyboard nor another order.
+    let _ = Web.place(cell_of(web, THE_SHELL), 0, 0, area[0], area[1], area[2], 0x4014)
+}
+
+/// Puts a page in its place under a bar of `bar` pixels.
+priv fn fit_page(web: u64, bar: i32) needs { Web } {
+    set_cell(web, P_BAR, std.num.max(bar, 0).to_u64())
+    let _ = Web.set_prop(cell_of(web, P_WINDOW), wide("isora.hoja"), cell_of(web, THE_SHELL))
+    fit_shell(web)
+    page_moved(web)
+}
+
+/// Starts Chromium with an empty page, and with the extensions.
+priv fn start_chromium(window: u64, bar: i32, how: u64) -> u64 needs { Web } {
+    let web = make_page(window, bar, how, 0)
+    if web == 0 {
+        return 0
+    }
+    if how / KEEPS_NOTHING % 2 == 1 {
+        // Extensions stay out of incognito windows, as in Chrome.
+        set_cell(web, P_READY, 1)
+        return web
+    }
+    // The first page waits for the extensions: one asked for while they come or go
+    // may never load.
+    agree_on_guests(web)
+    web
+}
+
+/// Opens `url` below the bar of a window. 0 if it cannot.
+priv fn open_page(window: u64, url: str, bar: i32, how: u64) -> u64 needs { Web } {
+    if !known_address(url) {
+        return 0
+    }
+    let web = Web.take_prop(window, wide("isora.antes"))
+    if web != 0 && cell_of(web, P_DEAD) != 0 {
+        close_page(web)
+        web = 0
+    }
+    if web != 0 {
+        set_cell(web, P_BAR, std.num.max(bar, 0).to_u64())
+        fit_shell(web)
+        page_show(web, true)
+    } else {
+        web = start_chromium(window, bar, how)
+    }
+    if web != 0 {
+        set_cell(web, P_LOADING, 1)
+        go_to(web, url)
+    }
+    web
+}
+
+/// Goes to another address in the same page.
+priv fn go_to(web: u64, url: str) needs { Web } {
+    if !known_address(url) {
+        return
+    }
+    if cell_of(web, P_READY) == 0 {
+        // `busy_less` asks for it.
+        let _ = take_text(web, P_FIRST)
+        set_cell(web, P_FIRST, keep_text(url))
+    } else {
+        go_now(web, url)
+    }
+}
+
+priv fn go_now(web: u64, url: str) needs { Web } {
+    set_cell(web, P_OURS, 1)
+    if Web.call_text(cell_of(web, THE_PAGE), PAGE_GO, wide(url), 0, 0) < 0 {
+        set_cell(web, P_OURS, 0)
+        set_cell(web, P_LOADING, 0)
+    }
+}
+
+/// Starts Chromium before a page is asked for, because it looks like one will be.
+/// Does nothing if it is running already.
+priv fn early_page(window: u64, bar: i32, how: u64) needs { Web } {
+    if Web.prop(window, wide("isora.paginas")) != 0 {
+        return
+    }
+    let web = start_chromium(window, bar, how + UNSEEN)
+    if web != 0 {
+        set_cell(web, P_SINCE, Web.now())
+        let _ = Web.set_prop(window, wide("isora.antes"), web)
+    }
+}
+
+/// Closes the early page if nobody wanted it. Returns the milliseconds left.
+priv fn early_left(window: u64) -> u32 needs { Web } {
+    let web = Web.prop(window, wide("isora.antes"))
+    if web == 0 {
+        return NEVER
+    }
+    let end = cell_of(web, P_SINCE) + EARLY_FOR
+    let now = Web.now()
+    if now < end {
+        return (end - now).to_u32() + 1
+    }
+    let _ = Web.take_prop(window, wide("isora.antes"))
+    close_page(web)
+    NEVER
+}
+
+/// Answers the pages that asked for a window.
+priv fn answer_windows(web: u64) needs { Web } {
+    // It may close while its child is made.
+    set_cell(web, P_HELD, cell_of(web, P_HELD) + 1)
+    loop {
+        let node = take_first(web, P_ASKED)
+        if node == 0 {
+            break
+        }
+        answer_window(web, cell_of(node, 1), cell_of(node, 2), cell_of(node, 3) != 0)
+        let _ = Web.give_back(node)
+    }
+    page_less(web)
+}
+
+priv fn answer_window(web: u64, args: u64, later: u64, clicked: bool) needs { Web } {
+    let now = Web.now()
+    let url = narrow(units_of(args, WINDOW_ADDRESS))
+    let asked = take_cell(web, P_BACKGROUND)
+    let behind = asked != 0 && now < asked + 1500
+    let arrived = cell_of(web, P_ARRIVED)
+    // Nobody clicked, or it opens as it starts.
+    if !clicked || (arrived != 0 && now < arrived + 5000) || cell_of(web, P_CLOSED) != 0 {
+        refuse_window(args, later)
+        return
+    }
+    if web_address(url) && ours_shows(web, url) {
+        let _ = put_last(web, P_POPUPS, [keep_text(if behind { "<$url" } else { url })])
+        refuse_window(args, later)
+        return
+    }
+    if !for_window(url) {
+        if for_program(url) {
+            let _ = Web.call_text(cell_of(web, THE_PAGE), PAGE_GO, wide(url), 0, 0)
+        }
+        refuse_window(args, later)
+        return
+    }
+    let how = cell_of(web, P_HOW) % UNSEEN + UNSEEN
+    let child = make_page(cell_of(web, P_WINDOW), cell_of(web, P_BAR).to_i32(), how, cell_of(web, P_HOME))
+    if child != 0 && cell_of(web, P_CLOSED) != 0 {
+        close_page(child)
+        child = 0
+    }
+    if child == 0 {
+        refuse_window(args, later)
+        return
+    }
+    set_cell(child, P_READY, 1)
+    set_cell(child, P_BEHIND, if behind { 1 } else { 0 })
+    let _ = put_last(web, P_CHILDREN, [child])
+    let _ = tell_it(args, WINDOW_TAKEN, 1)
+    let _ = tell_it(args, WINDOW_PAGE, cell_of(child, THE_PAGE))
+    let _ = tell_it(later, LATER_DONE, 0)
+    let_go(later)
+    let_go(args)
+}
+
+/// The next address that a page has for the window, or "". It starts with `>` if a
+/// click led there, and with `<` if it is for a tab behind; else it is for a new tab.
+priv fn next_popup(web: u64) -> str needs { Web } {
+    let node = take_first(web, P_POPUPS)
+    if node == 0 {
+        return ""
+    }
+    let url = take_text(node, 1)
+    let _ = Web.give_back(node)
+    url
+}
+
+/// The next page that this one opened, or 0.
+priv fn next_child(web: u64) -> u64 needs { Web } {
+    let node = take_first(web, P_CHILDREN)
+    if node == 0 {
+        return 0
+    }
+    let child = cell_of(node, 1)
+    let _ = Web.give_back(node)
+    child
+}
+
+/// Closes a page and its programs.
+priv fn close_page(web: u64) needs { Web } {
+    let window = cell_of(web, P_WINDOW)
+    set_cell(web, P_CLOSED, 1)
+    count_pages(window, false)
+    let shell = cell_of(web, THE_SHELL)
+    let shown = wide("isora.hoja")
+    if shell != 0 && Web.prop(window, shown) == shell {
+        let _ = Web.take_prop(window, shown)
+    }
+    loop {
+        let child = next_child(web)
+        if child == 0 { break }
+        close_page(child)
+    }
+    loop {
+        if next_popup(web).is_empty() { break }
+    }
+    loop {
+        let node = take_first(web, P_ASKED)
+        if node == 0 { break }
+        refuse_window(cell_of(node, 1), cell_of(node, 2))
+        let _ = Web.give_back(node)
+    }
+    let _ = take_text(web, P_FIRST)
+    let _ = take_text(web, P_ANSWER)
+    end_goodbye(web)
+    let frame = cell_of(web, THE_FRAME)
+    if frame != 0 {
+        let _ = tell_it(frame, FRAME_CLOSE, 0)
+    }
+    if shell != 0 && Web.alive(shell) != 0 {
+        let _ = Web.keep(shell, -21, 0)
+        let _ = Web.end_window(shell)
+    }
+    for i in [THE_PAGE, THE_FRAME, P_HOME] {
+        let_go(take_cell(web, i))
+    }
+    page_less(web)
+}
+
+priv fn page_loading(web: u64) -> bool needs { Web } {
+    cell_of(web, P_LOADING) != 0
+}
+
+/// Runs a script whose value `page_answer` gives later.
+priv fn page_ask(web: u64, script: str) needs { Web } {
+    let _ = take_text(web, P_ANSWER)
+    let number = cell_of(web, P_QUESTION) + 1
+    set_cell(web, P_QUESTION, number)
+    let heard = listener(web, ON_SAID, number)
+    if heard == 0 || Web.call_text(cell_of(web, THE_PAGE), PAGE_SCRIPT, wide(script), heard, 0) < 0 {
+        set_cell(web, P_ANSWER, keep_text("-"))
+    }
+    drop_listener(heard)
+}
+
+/// The value, as JSON: "" while there is none, and "-" if the script could not run.
+priv fn page_answer(web: u64) -> str needs { Web } {
+    if cell_of(web, P_ANSWER) == 0 {
+        return ""
+    }
+    let said = take_text(web, P_ANSWER)
+    if said.is_empty() { "-" } else { said }
+}
+
+/// Stops the scripts of a page out of sight. Showing it starts them again.
+/// `P_SLEPT` tells how it went.
+priv fn page_sleep(web: u64) needs { Web } {
+    let turn = cell_of(web, P_TURN) + 1
+    set_cell(web, P_TURN, turn)
+    set_cell(web, P_SLEPT, 0)
+    let heard = listener(web, ON_SLEPT, turn)
+    let face = face_of(cell_of(web, THE_PAGE), FACE_3)
+    if heard == 0 || face == 0 || !tell_it(face, PAGE3_SLEEP, heard) {
+        set_cell(web, P_SLEPT, 2)
+    }
+    let_go(face)
+    drop_listener(heard)
+}
+
+/// Opens Chromium's box to look for text in the page.
+priv fn page_find(web: u64) needs { Web } {
+    let home = face_of(cell_of(web, P_HOME), FACE_HOME15)
+    let options = object_of(home, HOME15_FIND)
+    let page = face_of(cell_of(web, THE_PAGE), FACE_28)
+    let find = object_of(page, PAGE28_FIND)
+    let heard = listener(web, ON_FOUND, 0)
+    if options != 0 && find != 0 && heard != 0 {
+        let _ = Web.call_text(options, FIND_TERM, wide(""), 0, 0)
+        let _ = Web.call(find, FIND_START, options, heard, 0)
+    }
+    drop_listener(heard)
+    for o in [find, page, options, home] { let_go(o) }
+}
+
+/// Opens the box to save the page.
+priv fn page_save(web: u64) needs { Web } {
+    let heard = listener(web, ON_SAVED, 0)
+    let _ = tell_face(web, FACE_25, PAGE25_SAVE, heard)
+    drop_listener(heard)
+}
+
+/// Clears what Chromium keeps: `what` 8 for the cookies and data of the sites, 16
+/// for its copies of files, or both added. Without a page it starts one.
+priv fn clear_kept(web: u64, window: u64, bar: i32, how: u64, what: u64) needs { Web } {
+    let one = web
+    if one == 0 {
+        early_page(window, bar, how)
+        one = Web.prop(window, wide("isora.antes"))
+    }
+    if one == 0 {
+        return
+    }
+    let profile = profile_of(cell_of(one, THE_PAGE))
+    let newer = face_of(profile, FACE_PROFILE2)
+    let heard = listener(one, ON_CLEARED, 0)
+    // Cookies and all that the sites keep, and the copies of files.
+    let kinds: u64 = (if what / 8 % 2 == 1 { 96u64 } else { 0 }) + (if what / 16 % 2 == 1 { 256u64 } else { 0 })
+    if newer == 0 || heard == 0 || Web.call(newer, PROFILE2_CLEAR, kinds, heard, 0) < 0 {
+        Web.note(wide("isora: no se pudo borrar"))
+    }
+    drop_listener(heard)
+    let_go(newer)
+    let_go(profile)
+}
+
+test "only what a page may open is opened" {
+    assert known_address("https://a.es") && known_address("view-source:http://a.es") && known_address("chrome-extension://x/y.html")
+    assert !known_address("view-source:file:///c") && !known_address("file:///c") && !known_address("javascript:x")
+    assert for_window("") && for_window("about:blank#x") && for_window("blob:https://a.es/1") && !for_window("mailto:a@b.es") && !for_window("file:///c")
+    assert for_program("mailto:a@b.es") && !for_program("ms-settings:x")
+}

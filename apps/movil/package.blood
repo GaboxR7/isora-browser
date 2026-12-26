@@ -1,0 +1,14 @@
+Package {
+    name: "movil"
+    version: "0.1.0"
+    entry: "movil.hace"
+    deps: [
+        Dep { name: "dom", source: .Path { path: "../../engine/dom" } }
+        Dep { name: "css", source: .Path { path: "../../engine/css" } }
+        Dep { name: "html", source: .Path { path: "../../engine/html" } }
+        Dep { name: "page", source: .Path { path: "../../engine/page" } }
+    ]
+    ffi: Ffi {
+        symbols: ["malloc", "free", "Java_app_isora_browser_Motor_*"]
+    }
+}

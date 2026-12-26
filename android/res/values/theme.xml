@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ink">#18171A</color>
+    <color name="field">#1C1B1F</color>
+    <color name="accent">#E5323A</color>
+    <style name="IsoraBase" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/field</item>
+        <item name="android:colorBackground">#29272C</item>
+        <item name="android:colorPrimary">@color/ink</item>
+        <item name="android:colorPrimaryDark">@color/ink</item>
+        <item name="android:colorAccent">#FF9A9E</item>
+        <item name="android:colorControlActivated">@color/accent</item>
+        <item name="android:navigationBarColor">@color/ink</item>
+        <item name="android:statusBarColor">@color/ink</item>
+    </style>
+    <style name="Isora" parent="IsoraBase"/>
+</resources>

@@ -1,0 +1,140 @@
+namespace css
+
+priv fn kinds(src: str) -> Vec<Kind> {
+    let out: Vec<Kind> = []
+    for t in css.tokenize(src) {
+        out.push(t.kind)
+    }
+    out
+}
+
+priv fn ids(doc: dom.Document, selectors: str) -> str {
+    let out = ""
+    for node in css.select(doc, 0, selectors) {
+        out.push(doc.attr(node, "id") ?? "?")
+        out.push(";")
+    }
+    out
+}
+
+test "tokens" {
+    let t = css.tokenize("a{width:-1.5e2px 50% #f00 url(x)}/* c */")
+    assert t[0].kind is .Ident
+    assert t[4].kind is .Dimension && t[4].value == "-1.5e2" && t[4].unit == "px"
+    assert t[6].kind is .Percentage && t[6].value == "50"
+    assert t[8].kind is .Hash && t[8].value == "f00"
+    assert t[10].kind is .Function && t[10].value == "url"
+    assert t.len() == 14
+    let k = kinds("<!-- @media -->")
+    assert k[0] is .Cdo && k[2] is .AtKeyword && k[4] is .Cdc
+}
+
+test "strings and escapes" {
+    let t = css.tokenize("\"a\\\"b\" \\41 z 'x\ny")
+    assert t[0].value == "a\"b"
+    assert t[2].kind is .Ident && t[2].value == "Az"
+    assert t[4].kind is .BadString
+}
+
+test "rules, declarations and error recovery" {
+    let sheet = css.parse("@import url(a.css); h1 , .x { COLOR : red ; margin: 0 /* c */ auto !IMPORTANT; bad; : no; --K: {a} } p::before { a: b } @media (x) { p { a: b } } q{w:f(1;2)}")
+    assert sheet.at_rules.len() == 2
+    assert sheet.at_rules[0].name == "import" && sheet.at_rules[1].prelude == "(x)"
+    assert sheet.rules.len() == 3
+    assert sheet.rules[0].selectors.len() == 2
+    let d = css.parse_declarations("COLOR : red ; margin: 0 /* c */ auto !IMPORTANT; bad; : no")
+    assert d.len() == 2
+    assert d[0].name == "color" && d[0].value == "red" && !d[0].important
+    assert d[1].value == "0 auto" && d[1].important
+    assert sheet.rules[2].declarations[0].value == "f(1;2)"
+}
+
+test "selector syntax and specificity" {
+    let list = css.parse_selectors("#a .b.c[d] > e:first-child, *") ?? []
+    assert list.len() == 2
+    assert list[0].specificity == 4294967296 + 4 * 65536 + 1
+    assert list[1].specificity == 0
+    assert css.parse_selectors("a, :bogus") is .None
+    assert css.parse_selectors("") is .None
+    assert css.parse_selectors("a >") is .None
+    assert css.parse_selectors("a,") is .None
+    assert css.parse_selectors("a$") is .None
+}
+
+test "combinators" {
+    let d = html.parse("<div id=a class='k l'><section id=b><p id=c></p><em id=e>t</em><p id=f></p></section></div><p id=g></p>")
+    assert ids(d, "div p") == "c;f;"
+    assert ids(d, "div > p") == ""
+    assert ids(d, "section > p") == "c;f;"
+    assert ids(d, "p + em") == "e;"
+    assert ids(d, "p ~ p") == "f;"
+    assert ids(d, "div + p") == "g;"
+    assert ids(d, ".l.k section em, #g") == "e;g;"
+    assert ids(d, "body > div > section > p:last-child") == "f;"
+}
+
+test "backtracking across ancestors and siblings" {
+    let d = html.parse("<div class=x><div class=y><div><span id=s></span></div></div></div>")
+    // The nearest `div` ancestor is not the one that satisfies `.x > div`.
+    assert ids(d, ".x > div span") == "s;"
+    let e = html.parse("<h1></h1><i class=a></i><b></b><i></i><u id=u></u>")
+    assert ids(e, "h1 + .a ~ u") == "u;"
+    assert ids(e, "h1 + b ~ u") == ""
+}
+
+test "attributes and pseudo-classes" {
+    let d = html.parse("<a id=a rel='next prev' lang=en-GB href=x.png></a><a id=b></a>")
+    assert ids(d, "[rel]") == "a;"
+    assert ids(d, "[rel~=prev]") == "a;"
+    assert ids(d, "[lang|=en]") == "a;"
+    assert ids(d, "[href^='x'][href$=\".png\"][href*='.']") == "a;"
+    assert ids(d, "[href^='']") == ""
+    assert ids(d, "a:empty:first-child") == "a;"
+    assert css.select(d, 0, ":root").len() == 1
+}
+
+test "css soup never traps" (seed: u64) {
+    let pieces: Vec<str> = ["a", "{", "}", "(", ")", "[", "]", ":", ";", "\"", "'", "\\", "/*", "*/", "@", "#", ".", ">", "+", "~", ",", " ", "\n", "-", "1", "%", "é", "!"]
+    let state: u64 = seed + 1
+    let src = ""
+    for _ in 0..200 {
+        state = (state * 1103515245 + 12345) % 2147483648
+        src.push(pieces[(state / 65536) % pieces.len()])
+    }
+    let sheet = css.parse(src)
+    assert sheet.rules.len() <= 200
+}
+
+test "not, is, nth-child and states" {
+    let d = html.parse("<ul><li id=a class=x></li><li id=b></li><li id=c></li><li id=d></li></ul>")
+    assert ids(d, "li:not(.x)") == "b;c;d;"
+    assert ids(d, "li:is(.x, #c)") == "a;c;"
+    assert ids(d, "li:nth-child(odd)") == "a;c;"
+    assert ids(d, "li:nth-child(2n)") == "b;d;"
+    assert ids(d, "li:nth-child(-n+2)") == "a;b;"
+    assert ids(d, "li:nth-child(3)") == "c;"
+    assert ids(d, "li:hover, li::before, #b") == "b;"
+}
+
+test "media queries" {
+    assert css.media_applies("(min-width: 600px) and (max-width: 1300px)", 1200)
+    assert !css.media_applies("(min-width: 100em)", 1200)
+    assert css.media_applies("not print", 1200) && !css.media_applies("print", 1200)
+    assert css.media_applies("print, screen", 1200)
+    assert css.media_applies("(width >= 900px)", 1200)
+    assert css.media_applies("(prefers-color-scheme: dark) and (not (prefers-contrast: more))", 1200)
+    assert !css.media_applies("(not (prefers-color-scheme: dark)) and (prefers-contrast: more)", 1200)
+    assert css.media_applies("not screen and (max-width: 900px), (min-width: 1px) or (max-width: 2px)", 1200)
+    let sheet = css.parse("@media print{a{b:c}} @media screen{@supports (x:y){p{b:c}}} i{b:c}")
+    assert sheet.rules.len() == 2
+}
+
+test "positions among those with the same tag and from the end" {
+    let d = html.parse("<div><p id=a></p><b id=b></b><p id=c></p><b id=d></b><b id=e></b></div>")
+    assert ids(d, "b:nth-of-type(odd)") == "b;e;"
+    assert ids(d, "p:nth-of-type(2)") == "c;"
+    assert ids(d, "b:nth-last-child(2)") == "d;"
+    assert ids(d, "b:nth-last-of-type(3)") == "b;"
+    assert ids(d, "p:first-of-type, b:last-of-type") == "a;e;"
+    assert ids(d, "p:only-of-type") == ""
+}

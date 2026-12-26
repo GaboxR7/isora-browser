@@ -1,0 +1,114 @@
+namespace motor
+
+/// The Rust library in `bridge/`: HTML parsed by html5ever, returned as
+/// records that are rebuilt here into the engine's own DOM.
+pub extern service Bridge {
+    fn parse(@ptr input: [u8], len: u64, @ptr mut out: [u8], cap: u64) -> u64 = "bb_parse";
+    // Several downloads at once, on threads of their own (`fetch.rs`).
+    fn fetch(session: u64, @ptr urls: [u8], len: u64, pictures: u32, window: u64) -> u64 = "bb_fetch_open";
+    fn fetched(fetch: u64, wait: u32) -> u64 = "bb_fetch_next";
+    fn take(fetch: u64, @ptr mut out: [u8], cap: u64) = "bb_fetch_take";
+    fn end_fetch(fetch: u64) = "bb_fetch_close";
+    // What the browser's own pages tell (`told.rs`): asked, and then copied.
+    fn told(@ptr what: [u8], len: u64) -> u64 = "bb_told";
+    fn take_told(@ptr mut out: [u8], cap: u64) = "bb_told_take";
+    fn ours(@ptr source: [u8], len: u64) = "bb_ours";
+    fn word(@ptr text: [u8], len: u64, page: u32, @ptr mut out: [u8], cap: u64) -> u64 = "bb_word";
+    // Fonts that pages bring (`font.rs`).
+    fn font_open(@ptr data: [u8], len: u64) -> u64 = "bb_font_open";
+    fn font_close(font: u64) = "bb_font_close";
+    // Pages whose scripts run (`live.rs`).
+    fn live_open(session: u64, @ptr url: [u8], url_len: u64, @ptr source: [u8], len: u64, width: u32, window: u64) -> u64 = "bb_live_open";
+    fn live_click(live: u64, node: u64, x: i64, y: i64) -> u32 = "bb_live_click";
+    fn live_input(live: u64, node: u64, @ptr value: [u8], len: u64, done: u32) -> u32 = "bb_live_input";
+    fn live_news(live: u64, @ptr mut out: [u8], cap: u64) -> u64 = "bb_live_news";
+    fn live_place(live: u64, node: u64) -> u64 = "bb_live_place";
+    fn live_wait(live: u64, ms: u32) -> u32 = "bb_live_wait";
+    fn live_close(live: u64) = "bb_live_close";
+}
+
+priv fn number(text: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c >= '0' && c <= '9' {
+            n = n * 10 + (c - '0').to_u64()
+        }
+    }
+    n
+}
+
+priv fn add_record(mut doc: dom.Document, mut open: Vec<u64>, fields: Vec<str>) {
+    if fields.len() < 3 {
+        return
+    }
+    let depth = number(fields[1])
+    while open.len() > depth + 1 {
+        let _ = try open.pop()
+    }
+    let parent = open[open.len() - 1]
+    let node = if fields[0] == "E" {
+        doc.create_element(fields[2])
+    } else {
+        doc.create_text(fields[2].clone())
+    }
+    if fields[0] == "E" {
+        let i: u64 = 3
+        while i + 1 < fields.len() {
+            doc.set_attr(node, fields[i], fields[i + 1].clone())
+            i += 2
+        }
+    }
+    try {
+        doc.append_child(parent, node)?
+    } catch {
+        dom.HierarchyError { .. } => {},
+    }
+    if fields[0] == "E" {
+        open.push(node)
+    }
+}
+
+/// Builds a document from the records of `bridge/src/lib.rs`.
+pub fn document(records: str) -> dom.Document {
+    let doc = dom.Document.new()
+    let open: Vec<u64> = [0]
+    let fields: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..records.len() {
+        let c = records.byte(i)
+        if c == 30 || c == 31 {
+            fields.push(records[start..i].clone())
+            start = i + 1
+        }
+        if c == 30 {
+            add_record(mut doc, mut open, fields)
+            fields.clear()
+        }
+    }
+    doc
+}
+
+/// Parses with html5ever. The engine's own parser is the fallback.
+pub fn parse_page(source: str) -> dom.Document needs { Bridge } {
+    let input = std.bytes.of_str(source)
+    let cap = input.len() * 4 + 65536
+    let out: Vec<u8> = []
+    out.reserve(cap)
+    for _ in 0..cap {
+        out.push(0)
+    }
+    let size = Bridge.parse(input, input.len(), mut out.items.slice_mut(0, cap), cap)
+    if size == 0 || size > cap {
+        return html.parse(source)
+    }
+    let text = std.bytes.Bytes.with_capacity(size)
+    for i in 0..size {
+        text.push_byte(out[i])
+    }
+    try {
+        document(text.to_str()?)
+    } catch {
+        std.Malformed { .. } => html.parse(source),
+    }
+}

@@ -1,0 +1,513 @@
+// `transform` and `transform-origin` in the plane of the page, from the text of
+// CSS Transforms Level 1. Functions that work in space keep only what they do
+// to the plane, each one by itself. All the arithmetic is on integers that stop
+// growing at a limit, so nothing that a page writes can overflow.
+
+namespace page
+
+/// The number 1 in a matrix.
+const ONE: i64 = 1_000_000
+/// How big the numbers of a matrix can get: a size of a million times, or a
+/// thousand million pixels away.
+const MOST: i64 = 1_000_000_000_000
+/// Pixels from the corner of the page beyond which nothing is told apart.
+const FAR: i64 = 100_000_000
+/// What the series of the sine count in.
+const FINE: i64 = 1_000_000_000
+
+/// A point goes to (a·x + c·y + e, b·x + d·y + f). The first four numbers are in
+/// millionths; `e` and `f` are thousandths of a pixel.
+@derive(Copy)
+pub struct Matrix {
+    pub a: i64
+    pub b: i64
+    pub c: i64
+    pub d: i64
+    pub e: i64
+    pub f: i64
+}
+
+/// A point, or how far to go, in whole pixels.
+@derive(Copy)
+pub struct Len2 {
+    pub x: i64
+    pub y: i64
+}
+
+const IDENTITY: Matrix = Matrix { a: ONE, b: 0, c: 0, d: ONE, e: 0, f: 0 }
+
+// ---- Arithmetic ----
+
+priv fn bounded(v: i64) -> i64 {
+    std.num.clamp(v, 0 - MOST, MOST)
+}
+
+priv fn on_page(v: i64) -> i64 {
+    std.num.clamp(v, 0 - FAR, FAR)
+}
+
+/// To the nearest whole number. `by` is above 0.
+priv fn divide(v: i64, by: i64) -> i64 {
+    (if v < 0 { v - by / 2 } else { v + by / 2 }) / by
+}
+
+/// `a` millionths of `b`. In two parts: up to `MOST` neither can overflow.
+priv fn times(a: i64, b: i64) -> i64 {
+    a / ONE * b + divide(a % ONE * b, ONE)
+}
+
+/// Whole part of the square root of a number below 4 million millions.
+priv fn root(v: i64) -> i64 {
+    let low: i64 = 0
+    let high: i64 = 2 * ONE
+    while low < high {
+        let mid = (low + high + 1) / 2
+        if mid * mid <= v { low = mid } else { high = mid - 1 }
+    }
+    low
+}
+
+/// The sine of thousandths of a degree, as a part of `FINE`.
+priv fn sine(degrees: i64) -> i64 {
+    let t = (degrees % 360_000 + 360_000) % 360_000
+    if t >= 180_000 {
+        return 0 - sine(t - 180_000)
+    }
+    if t > 90_000 {
+        t = 180_000 - t
+    }
+    // The power series of the sine up to 45 degrees; past them, that of the
+    // cosine of what is left up to 90.
+    let near = t <= 45_000
+    let x = (if near { t } else { 90_000 - t }) * 3_141_592_654 / 180_000
+    let square = x * x / FINE
+    let sum = FINE
+    let steps: [i64; 5] = if near { [110, 72, 42, 20, 6] } else { [90, 56, 30, 12, 2] }
+    for k in steps {
+        sum = FINE - square * sum / FINE / k
+    }
+    if near { x * sum / FINE } else { sum }
+}
+
+priv fn cosine(degrees: i64) -> i64 {
+    sine(degrees % 360_000 + 90_000)
+}
+
+/// The tangent of thousandths of a degree, in millionths. Where it has no end
+/// it is the biggest number there is.
+priv fn tangent(degrees: i64) -> i64 {
+    let up = sine(degrees)
+    let along = cosine(degrees)
+    if along == 0 {
+        return if up < 0 { 0 - MOST } else { MOST }
+    }
+    bounded(up * ONE / along)
+}
+
+/// Both transforms in one. `first` is the one that a point meets first, and so
+/// the one that is written last.
+priv fn combined(then: Matrix, first: Matrix) -> Matrix {
+    Matrix {
+        a: bounded(times(then.a, first.a) + times(then.c, first.b)),
+        b: bounded(times(then.b, first.a) + times(then.d, first.b)),
+        c: bounded(times(then.a, first.c) + times(then.c, first.d)),
+        d: bounded(times(then.b, first.c) + times(then.d, first.d)),
+        e: bounded(times(then.a, first.e) + times(then.c, first.f) + then.e),
+        f: bounded(times(then.b, first.e) + times(then.d, first.f) + then.f),
+    }
+}
+
+// ---- Reading values ----
+
+/// The number at `at`, with its exponent if it has one, times ten to the power
+/// of `places`. It stops at a thousand times `MOST`.
+priv fn scaled_number(text: str, mut at: At, places: i64) -> Option<i64> {
+    let i = at.i
+    let negative = i < text.len() && text.byte(i) == '-'
+    if negative || (i < text.len() && text.byte(i) == '+') {
+        i += 1
+    }
+    let value: i64 = 0
+    let power = places
+    let seen = false
+    let dot = false
+    while i < text.len() {
+        let c = text.byte(i)
+        if c >= '0' && c <= '9' {
+            seen = true
+            // More than fifteen digits say nothing new.
+            if value < 100 * MOST {
+                value = value * 10 + (c - '0').to_i64()
+                power -= if dot { 1 } else { 0 }
+            } else if !dot {
+                power += 1
+            }
+        } else if c == '.' && !dot {
+            dot = true
+        } else {
+            break
+        }
+        i += 1
+    }
+    if !seen {
+        return .None
+    }
+    // An `e` is an exponent only with digits behind it: `1em` has none.
+    if i < text.len() && text.byte(i) == 'e' {
+        let j = i + 1
+        let less = j < text.len() && text.byte(j) == '-'
+        if less || (j < text.len() && text.byte(j) == '+') {
+            j += 1
+        }
+        let exponent: i64 = 0
+        while j < text.len() && text.byte(j) >= '0' && text.byte(j) <= '9' {
+            exponent = std.num.min(exponent * 10 + (text.byte(j) - '0').to_i64(), 1000)
+            j += 1
+            i = j
+        }
+        power += if less { 0 - exponent } else { exponent }
+    }
+    while power > 0 && value > 0 && value < 1000 * MOST {
+        value *= 10
+        power -= 1
+    }
+    while power < 0 && value > 0 {
+        value = (value + if power == -1 { 5 } else { 0 }) / 10
+        power += 1
+    }
+    value = std.num.min(value, 1000 * MOST)
+    at.i = i
+    .Some(if negative { 0 - value } else { value })
+}
+
+/// A plain number in millionths.
+priv fn millionths(text: str) -> Option<i64> {
+    let at = At { i: 0 }
+    if scaled_number(text, mut at, 6) is .Some(n) {
+        return if at.i == text.len() { .Some(bounded(n)) } else { .None }
+    }
+    // `calc()` and its family.
+    if number(text) is .Some(n) { .Some(n * 1000) } else { .None }
+}
+
+/// A length, or a percentage of `base` pixels, in thousandths of a pixel.
+priv fn distance(text: str, base: i64, u: Units) -> Option<i64> {
+    let at = At { i: 0 }
+    let v = BAD
+    if scaled_number(text, mut at, 3) is .Some(n) {
+        v = with_unit(small(n), text[at.i..text.len()], u)
+    } else {
+        v = factor(text, mut at, u, 0)
+        v.ok = v.ok && at.i == text.len()
+    }
+    if !v.ok || v.num != 0 {
+        return .None
+    }
+    .Some(bounded(v.px + v.pct * on_page(base) / 100))
+}
+
+/// A length that cannot be a percentage: those along z.
+priv fn plain_distance(text: str, u: Units) -> Option<i64> {
+    if text.contains("%") { .None } else { distance(text, 0, u) }
+}
+
+/// An angle in thousandths of a degree. Only 0 can go without its unit.
+priv fn angle(text: str) -> Option<i64> {
+    let word = lower(text)
+    let at = At { i: 0 }
+    let .Some(n) = scaled_number(word, mut at, 6) else { return worked_out_angle(word) }
+    let unit: str = word[at.i..word.len()].clone()
+    if unit == "deg" { return .Some(divide(n, 1000)) }
+    if unit == "grad" { return .Some(divide(n * 9, 10_000)) }
+    if unit == "turn" { return .Some(divide(n * 360, 1000)) }
+    if unit == "rad" { return .Some(divide(times(n, RADIAN), 1000)) }
+    if unit.is_empty() && n == 0 { .Some(0) } else { .None }
+}
+
+/// Millionths of a degree in a radian.
+const RADIAN: i64 = 57_295_780
+
+/// An angle inside `calc()` or the like. Lengths already know how to do that, so
+/// each unit of angles takes the place of one of them: `px` is a degree.
+priv fn worked_out_angle(text: str) -> Option<i64> {
+    for taken in ["%", "px", "em", "vw", "vh", "pt", "ch", "ex", "cqw"] {
+        if text.contains(taken) { return .None }
+    }
+    let as_length = text.replace("turn", "em").replace("grad", "vh").replace("deg", "px").replace("rad", "%")
+    let at = At { i: 0 }
+    let v = factor(as_length, mut at, Units { em: 360, root: 0, vw: 5730, vh: 90 }, 0)
+    if !v.ok || at.i != as_length.len() || v.num != 0 {
+        return .None
+    }
+    .Some(v.px + times(v.pct, RADIAN))
+}
+
+/// What is inside the parenthesis that opens just before `at`, by commas. If the
+/// text ends first it is closed there, as CSS does.
+priv fn arguments(text: str, mut at: At) -> Vec<str> {
+    let out: Vec<str> = []
+    let from = at.i
+    let depth: u64 = 0
+    loop {
+        let c: u8 = if at.i < text.len() { text.byte(at.i) } else { ')' }
+        if depth == 0 && (c == ',' || c == ')') {
+            out.push(text[from..std.num.min(at.i, text.len())].trim().clone())
+            from = at.i + 1
+        }
+        at.i += 1
+        if c == '(' {
+            depth += 1
+        } else if c == ')' {
+            if depth == 0 {
+                return out
+            }
+            depth -= 1
+        }
+    }
+}
+
+/// The x, y and z of a function that moves or resizes, by the ending of its
+/// name. Those that it does not have are `rest`.
+priv fn along_axes(ending: str, args: Vec<str>, rest: str) -> Option<Vec<str>> {
+    let out: Vec<str> = [rest.clone(), rest.clone(), rest.clone()]
+    let n = args.len()
+    if (ending.is_empty() && (n == 1 || n == 2)) || (ending == "3d" && n == 3) {
+        for i in 0..n {
+            out[i] = args[i].clone()
+        }
+    } else if n == 1 && ending == "x" {
+        out[0] = args[0].clone()
+    } else if n == 1 && ending == "y" {
+        out[1] = args[0].clone()
+    } else if n == 1 && ending == "z" {
+        out[2] = args[0].clone()
+    } else {
+        return .None
+    }
+    .Some(out)
+}
+
+/// `matrix()`, or `matrix3d()` when it is `solid`. Of its four columns of four
+/// numbers the plane needs two of the first, the second and the last.
+priv fn written_matrix(args: Vec<str>, solid: bool) -> Option<Matrix> {
+    if args.len() != (if solid { 16 } else { 6 }) {
+        return .None
+    }
+    let v: Vec<i64> = []
+    for text in args {
+        let .Some(n) = millionths(text) else { return .None }
+        v.push(n)
+    }
+    let column: u64 = if solid { 4 } else { 2 }
+    let last = v.len() - column
+    let out = Matrix { a: v[0], b: v[1], c: v[column], d: v[column + 1], e: divide(v[last], 1000), f: divide(v[last + 1], 1000) }
+    if !solid || v[15] == ONE {
+        return .Some(out)
+    }
+    // The last number of all makes everything smaller. At 0 or behind the one
+    // who looks there is nothing to see.
+    let w = v[15]
+    if w <= 0 {
+        return .Some(Matrix { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0 })
+    }
+    .Some(Matrix {
+        a: bounded(out.a * ONE / w),
+        b: bounded(out.b * ONE / w),
+        c: bounded(out.c * ONE / w),
+        d: bounded(out.d * ONE / w),
+        e: bounded(out.e * ONE / w),
+        f: bounded(out.f * ONE / w),
+    })
+}
+
+/// A turn around the axis that goes from the origin to (x, y, z), seen from the
+/// front: around x or y things only get narrower.
+priv fn spun(x: i64, y: i64, z: i64, degrees: i64) -> Matrix {
+    let biggest = std.num.max(std.num.max(std.num.max(x, 0 - x), std.num.max(y, 0 - y)), std.num.max(z, 0 - z))
+    if biggest == 0 {
+        return IDENTITY
+    }
+    // The same axis, one unit long.
+    let ax = x * ONE / biggest
+    let ay = y * ONE / biggest
+    let az = z * ONE / biggest
+    let long = root(ax * ax + ay * ay + az * az)
+    ax = ax * ONE / long
+    ay = ay * ONE / long
+    az = az * ONE / long
+    let c = divide(cosine(degrees), 1000)
+    let s = divide(sine(degrees), 1000)
+    let both = times(times(ax, ay), ONE - c)
+    Matrix {
+        a: c + times(times(ax, ax), ONE - c),
+        b: both + times(az, s),
+        c: both - times(az, s),
+        d: c + times(times(ay, ay), ONE - c),
+        e: 0,
+        f: 0,
+    }
+}
+
+/// One function of a `transform`, or `None` if it is not valid.
+priv fn one_function(name: str, args: Vec<str>, w: i64, h: i64, u: Units) -> Option<Matrix> {
+    let n = args.len()
+    let out = IDENTITY
+    if name == "matrix" || name == "matrix3d" {
+        return written_matrix(args, name == "matrix3d")
+    }
+    if name.starts_with("translate") {
+        let .Some(v) = along_axes(name[9..name.len()], args, "0") else { return .None }
+        let .Some(x) = distance(v[0], w, u) else { return .None }
+        let .Some(y) = distance(v[1], h, u) else { return .None }
+        if plain_distance(v[2], u) is .None { return .None }
+        out.e = x
+        out.f = y
+        return .Some(out)
+    }
+    if name.starts_with("scale") {
+        let .Some(v) = along_axes(name[5..name.len()], args, "1") else { return .None }
+        let .Some(x) = millionths(v[0]) else { return .None }
+        let .Some(y) = millionths(if name == "scale" && n == 1 { v[0] } else { v[1] }) else { return .None }
+        if millionths(v[2]) is .None { return .None }
+        out.a = x
+        out.d = y
+        return .Some(out)
+    }
+    if name == "perspective" {
+        let fine = n == 1 && (args[0] == "none" || (plain_distance(args[0], u) ?? -1) >= 0)
+        return if fine { .Some(out) } else { .None }
+    }
+    if name == "rotate3d" {
+        if n != 4 { return .None }
+        let .Some(x) = millionths(args[0]) else { return .None }
+        let .Some(y) = millionths(args[1]) else { return .None }
+        let .Some(z) = millionths(args[2]) else { return .None }
+        let .Some(degrees) = angle(args[3]) else { return .None }
+        return .Some(spun(x, y, z, degrees))
+    }
+    // All the others take angles: one, or two in `skew`.
+    if n != 1 && !(name == "skew" && n == 2) {
+        return .None
+    }
+    let .Some(first) = angle(args[0]) else { return .None }
+    if name == "rotate" || name == "rotatez" { return .Some(spun(0, 0, ONE, first)) }
+    if name == "rotatex" { return .Some(spun(ONE, 0, 0, first)) }
+    if name == "rotatey" { return .Some(spun(0, ONE, 0, first)) }
+    if name == "skewx" || name == "skew" {
+        out.c = tangent(first)
+        if n == 2 {
+            let .Some(second) = angle(args[1]) else { return .None }
+            out.b = tangent(second)
+        }
+        return .Some(out)
+    }
+    if name == "skewy" {
+        out.b = tangent(first)
+        return .Some(out)
+    }
+    .None
+}
+
+/// Reads a `transform` for a box of `w` by `h` pixels. One wrong function makes
+/// all of it invalid, and then nothing moves.
+pub fn matrix_of(value: str, w: i64, h: i64, u: Units) -> Matrix {
+    let text = lower(value)
+    let out = IDENTITY
+    let at = At { i: 0 }
+    loop {
+        skip(text, mut at)
+        if at.i >= text.len() {
+            return out
+        }
+        let from = at.i
+        while at.i < text.len() && (is_letter(text.byte(at.i)) || (text.byte(at.i) >= '0' && text.byte(at.i) <= '9')) {
+            at.i += 1
+        }
+        if at.i >= text.len() || text.byte(at.i) != '(' {
+            return IDENTITY
+        }
+        let name: str = text[from..at.i].clone()
+        at.i += 1
+        let args = arguments(text, mut at)
+        let .Some(m) = one_function(name, args, w, h, u) else { return IDENTITY }
+        // The one that comes later works inside what the others have done.
+        out = combined(out, m)
+    }
+}
+
+/// Where a word of `transform-origin` falls in `size` pixels.
+priv fn origin_along(word: str, low: str, high: str, size: i64, u: Units) -> Option<i64> {
+    let place: str = if word == low { "0%" } else if word == high { "100%" } else if word == "center" { "50%" } else { word.clone() }
+    if distance(place, size, u) is .Some(d) { .Some(divide(d, 1000)) } else { .None }
+}
+
+priv fn origin_word(word: str) -> bool {
+    word == "left" || word == "right" || word == "top" || word == "bottom" || word == "center"
+}
+
+/// Reads a `transform-origin` as pixels from the corner of a box of `w` by `h`.
+/// Without a valid one it is the middle.
+pub fn origin_of(value: str, w: i64, h: i64, u: Units) -> Len2 {
+    let v = split_top(lower(value), ' ')
+    let n = v.len()
+    let x: str = if n > 0 { v[0].clone() } else { "center" }
+    let y: str = if n > 1 { v[1].clone() } else { "center" }
+    let valid = n < 3 || (n == 3 && !(plain_distance(v[2], u) is .None))
+    if x == "top" || x == "bottom" || y == "left" || y == "right" {
+        // The other way round, which only words can be.
+        valid = valid && origin_word(x) && origin_word(y)
+        let other = x
+        x = y
+        y = other
+    }
+    if valid && origin_along(x, "left", "right", w, u) is .Some(ox) {
+        if origin_along(y, "top", "bottom", h, u) is .Some(oy) {
+            return Len2 { x: ox, y: oy }
+        }
+    }
+    Len2 { x: divide(on_page(w), 2), y: divide(on_page(h), 2) }
+}
+
+// ---- Using them ----
+
+/// Where the point (x, y) goes when `m` is applied around (ox, oy).
+pub fn turned(m: Matrix, ox: i64, oy: i64, x: i64, y: i64) -> Len2 {
+    let dx = (on_page(x) - on_page(ox)) * 1000
+    let dy = (on_page(y) - on_page(oy)) * 1000
+    Len2 {
+        x: on_page(on_page(ox) + divide(times(m.a, dx) + times(m.c, dy) + m.e, 1000)),
+        y: on_page(on_page(oy) + divide(times(m.b, dx) + times(m.d, dy) + m.f, 1000)),
+    }
+}
+
+/// The smallest box around the four corners of `r`, once they are turned.
+pub fn turned_rect(m: Matrix, ox: i64, oy: i64, r: Rect) -> Rect {
+    let first = turned(m, ox, oy, r.x0, r.y0)
+    let out = Rect { x0: first.x, y0: first.y, x1: first.x, y1: first.y }
+    for corner in [Len2 { x: r.x1, y: r.y0 }, Len2 { x: r.x1, y: r.y1 }, Len2 { x: r.x0, y: r.y1 }] {
+        let q = turned(m, ox, oy, corner.x, corner.y)
+        out.x0 = std.num.min(out.x0, q.x)
+        out.y0 = std.num.min(out.y0, q.y)
+        out.x1 = std.num.max(out.x1, q.x)
+        out.y1 = std.num.max(out.y1, q.y)
+    }
+    out
+}
+
+/// Where an item shows on the page: its box, turned if it is, and what its clip
+/// leaves of it. If that is nothing, the box is empty.
+pub fn extent(l: Layout, i: Item) -> Rect {
+    let x = on_page(i.x)
+    let y = on_page(i.y)
+    let r = Rect { x0: x, y0: y, x1: x + on_page(i.w), y1: y + on_page(i.h) }
+    if i.paint is .Text {
+        // Its y is that of the baseline, and letters go above it and below.
+        r = Rect { x0: r.x0, y0: y - on_page(i.h) * 6 / 5, x1: r.x1, y1: y + on_page(i.h) / 2 }
+    }
+    if i.turn != 0 && i.turn <= l.turns.len() {
+        r = turned_rect(l.turns[i.turn - 1], i.ox, i.oy, r)
+    }
+    let x0 = std.num.max(r.x0, i.clip.x0)
+    let y0 = std.num.max(r.y0, i.clip.y0)
+    Rect { x0: x0, y0: y0, x1: std.num.max(std.num.min(r.x1, i.clip.x1), x0), y1: std.num.max(std.num.min(r.y1, i.clip.y1), y0) }
+}

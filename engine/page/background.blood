@@ -1,0 +1,302 @@
+namespace page
+
+// Translated from Chromium: third_party/blink/renderer/core/paint/
+// background_image_geometry.cc. Copyright 2014 The Chromium Authors, BSD
+// licence in LICENSE.chromium. One layer, in whole pixels, placed in the
+// padding box; `fixed` backgrounds scroll with the page.
+
+/// `EFillRepeat`.
+@derive(Copy, Eq)
+pub enum Repeat { Repeat, No, Round, Space }
+
+/// `EFillSizeType`.
+@derive(Copy, Eq)
+pub enum Sized { Length, Contain, Cover }
+
+/// `FillLayer`.
+@derive(Copy)
+pub struct Layer {
+    /// The address, as a name of the document; 0 is none.
+    pub image: u64 = 0
+    pub x: Len = ZERO
+    pub y: Len = ZERO
+    /// Whether `x` counts from the right and `y` from the bottom.
+    pub right: bool = false
+    pub bottom: bool = false
+    pub w: Len = AUTO
+    pub h: Len = AUTO
+    pub sized: Sized = .Length
+    pub across: Repeat = .Repeat
+    pub down: Repeat = .Repeat
+}
+
+/// Where the tiles go in one direction: they fill `size` pixels from `at`; the
+/// first starts at `first`, which may be before, and there is one every `step`.
+@derive(Copy)
+pub struct Tiles {
+    pub at: i64
+    pub size: i64
+    pub tile: i64
+    pub first: i64
+    pub step: i64
+}
+
+const HALF: Len = Len { auto: false, px: 0, pct: 5000 }
+
+priv fn rounded(a: i64, b: i64) -> i64 {
+    (a + b / 2) / b
+}
+
+/// `CalculateFillTileSize`: `w` and `h` are the area, `nw` and `nh` the picture.
+pub fn tile_size(l: Layer, w: i64, h: i64, nw: i64, nh: i64) -> Spot {
+    let tw = nw
+    let th = nh
+    if nw <= 0 || nh <= 0 {
+        return Spot { node: 0, x: 0, y: 0, w: w, h: h }
+    }
+    if l.sized is .Length {
+        if !l.w.auto { tw = l.w.of(w) }
+        if !l.h.auto { th = l.h.of(h) }
+        if l.w.auto && !l.h.auto {
+            tw = std.num.max(rounded(th * nw, nh), 1)
+        } else if !l.w.auto && l.h.auto {
+            th = std.num.max(rounded(tw * nh, nw), 1)
+        }
+    } else {
+        // `FitToAspectRatio`: `cover` grows to the longer side, `contain` shrinks.
+        let wide = w * nh > h * nw
+        if wide == (l.sized is .Cover) {
+            tw = w
+            th = std.num.max(rounded(w * nh, nw), 1)
+        } else {
+            tw = std.num.max(rounded(h * nw, nh), 1)
+            th = h
+        }
+    }
+    Spot { node: 0, x: 0, y: 0, w: std.num.max(tw, 0), h: std.num.max(th, 0) }
+}
+
+/// `CalculateRepeatAndPosition` in one direction, for an area of `size` at `at`.
+pub fn tiles(how: Repeat, place: Len, from_end: bool, at: i64, size: i64, tile: i64) -> Tiles {
+    let kind = how
+    let side = tile
+    let gap: i64 = 0
+    if kind is .Round && size > 0 && side > 0 {
+        // `ComputeRoundedTileSize`.
+        side = size / std.num.max(rounded(size, side), 1)
+    }
+    if kind is .Space && side > 0 {
+        // `GetSpaceBetweenImageTiles`.
+        let n = size / side
+        if n > 1 {
+            gap = (size - n * side) / (n - 1)
+        } else {
+            kind = .No
+        }
+    }
+    // `ResolveXPosition`.
+    let free = size - side
+    let offset = if from_end { free - place.of(free) } else { place.of(free) }
+    if kind is .Space {
+        offset = 0
+    }
+    if kind is .No {
+        // `SetNoRepeatX`, cut to the area.
+        let start = std.num.max(offset, 0)
+        let end = std.num.min(offset + side, size)
+        return Tiles { at: at + start, size: std.num.max(end - start, 0), tile: side, first: at + offset, step: std.num.max(side, 1) }
+    }
+    // `ComputeTilePhase`.
+    let step = std.num.max(side + gap, 1)
+    let phase = offset % step
+    if phase > 0 {
+        phase -= step
+    }
+    Tiles { at: at, size: size, tile: side, first: at + phase, step: step }
+}
+
+/// The address inside the first `url(...)` of `value`, or "".
+pub fn url_in(value: str) -> str {
+    if !value.contains("url(") {
+        return ""
+    }
+    let from: u64 = 0
+    while !value[from..value.len()].starts_with("url(") {
+        from += 1
+        while from < value.len() && value.byte(from) >= 128 && value.byte(from) < 192 {
+            from += 1
+        }
+    }
+    from += 4
+    let quote: u8 = 0
+    while from < value.len() && value.byte(from) == ' ' {
+        from += 1
+    }
+    if from < value.len() && (value.byte(from) == '"' || value.byte(from) == 39) {
+        quote = value.byte(from)
+        from += 1
+    }
+    let end = from
+    while end < value.len() && value.byte(end) != (if quote == 0 { ')' } else { quote }) {
+        end += 1
+    }
+    value[from..end].trim().clone()
+}
+
+priv fn repeat_of(word: str) -> Option<Repeat> {
+    if word == "repeat" { .Some(.Repeat) } else if word == "no-repeat" { .Some(.No) } else if word == "round" { .Some(.Round) } else if word == "space" { .Some(.Space) } else { .None }
+}
+
+/// `background-repeat`.
+priv fn set_repeat(mut l: Layer, words: Vec<str>) {
+    let n: u64 = 0
+    for w in words {
+        if w == "repeat-x" {
+            l.across = .Repeat
+            l.down = .No
+        } else if w == "repeat-y" {
+            l.across = .No
+            l.down = .Repeat
+        } else if repeat_of(w) is .Some(r) {
+            if n == 0 { l.across = r }
+            l.down = r
+            n += 1
+        }
+    }
+}
+
+/// `background-size`.
+priv fn set_size(mut l: Layer, words: Vec<str>, u: Units) {
+    if words.is_empty() {
+        return
+    }
+    l.sized = if words[0] == "cover" { .Cover } else if words[0] == "contain" { .Contain } else { .Length }
+    l.w = length(words[0], u) ?? AUTO
+    l.h = if words.len() > 1 { length(words[1], u) ?? AUTO } else { AUTO }
+}
+
+/// `background-position`.
+priv fn set_position(mut l: Layer, words: Vec<str>, u: Units) {
+    if words.is_empty() {
+        return
+    }
+    let has_x = false
+    let has_y = false
+    // `center` goes to the first free side, unless the other word needs it.
+    let soft = false
+    l.right = false
+    l.bottom = false
+    l.x = HALF
+    l.y = HALF
+    let last = ""
+    for w in words {
+        if w == "left" || w == "right" {
+            if soft { has_y = true }
+            soft = false
+            l.x = ZERO
+            l.right = w == "right"
+            has_x = true
+        } else if w == "top" || w == "bottom" {
+            l.y = ZERO
+            l.bottom = w == "bottom"
+            has_y = true
+        } else if w == "center" {
+            if !has_x {
+                has_x = true
+                soft = true
+            } else {
+                has_y = true
+            }
+        } else if length(w, u) is .Some(v) {
+            if last == "left" || last == "right" {
+                // `left 10px` is one place only if there are more than two words.
+                if words.len() > 2 || has_y { l.x = v } else {
+                    l.y = v
+                    has_y = true
+                }
+            } else if (last == "top" || last == "bottom") && words.len() > 2 {
+                l.y = v
+            } else if !has_x {
+                l.x = v
+                has_x = true
+            } else {
+                l.y = v
+                has_y = true
+            }
+        }
+        last = w.clone()
+    }
+}
+
+/// The layer of `value` that has a picture, or the last one.
+priv fn picture_layer(value: str) -> str {
+    let layers = split_top(value, ',')
+    for l in layers {
+        if l.contains("url(") {
+            return l.trim().clone()
+        }
+    }
+    if layers.is_empty() { "" } else { layers[layers.len() - 1].trim().clone() }
+}
+
+/// Applies a property of the family of `background`, but for its colour.
+priv fn background_property(mut l: Layer, name: str, value: str, u: Units, mut doc: dom.Document) {
+    let v = picture_layer(value)
+    if name == "background-image" {
+        let url = url_in(v)
+        l.image = if url.is_empty() { 0 } else { doc.intern(url) }
+    } else if name == "background-repeat" {
+        set_repeat(mut l, split_top(v, ' '))
+    } else if name == "background-size" {
+        set_size(mut l, split_top(v, ' '), u)
+    } else if name == "background-position" {
+        set_position(mut l, split_top(v, ' '), u)
+    } else if name == "background-position-x" || name == "background-position-y" {
+        let end = v == "right" || v == "bottom"
+        let place = if v == "center" { HALF } else { length(v, u) ?? ZERO }
+        if name.ends_with("x") {
+            l.x = place
+            l.right = end
+        } else {
+            l.y = place
+            l.bottom = end
+        }
+    } else if name == "background" {
+        l = Layer {}
+        let url = url_in(v)
+        if url.is_empty() {
+            return
+        }
+        l.image = doc.intern(url)
+        let places: Vec<str> = []
+        let sizes: Vec<str> = []
+        let repeats: Vec<str> = []
+        let after = false
+        for word in split_top(v, ' ') {
+            if word.contains("url(") {
+                continue
+            }
+            if word.starts_with("repeat") || word == "no-repeat" || word == "round" || word == "space" {
+                repeats.push(word.clone())
+                continue
+            }
+            let halves = split_top(word, '/')
+            let cut = word.contains("/")
+            for i in 0..halves.len() {
+                if cut && (i > 0 || word.starts_with("/")) {
+                    after = true
+                }
+                let h: str = halves[i].trim().clone()
+                let place = h == "left" || h == "right" || h == "top" || h == "bottom" || h == "center"
+                if after && (h == "cover" || h == "contain" || h == "auto" || !(length(h, u) is .None)) && sizes.len() < 2 {
+                    sizes.push(h)
+                } else if !after && (place || !(length(h, u) is .None)) {
+                    places.push(h)
+                }
+            }
+        }
+        set_repeat(mut l, repeats)
+        set_position(mut l, places, u)
+        set_size(mut l, sizes, u)
+    }
+}

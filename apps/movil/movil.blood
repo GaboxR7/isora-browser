@@ -1,0 +1,372 @@
+namespace movil
+
+// Isora's own engine for a telephone. The program there is in Java, because
+// Android only lets its web view be used from it, and calls these functions
+// directly: they are named as Java looks for them, and take numbers only.
+
+extern service Memory {
+    fn take(size: u64) -> u64 = "malloc";
+    fn give(at: u64) = "free";
+}
+
+const CELLS: u64 = 388
+const MAX_SHEETS: u64 = 24
+const MAX_PICTURES: u64 = 100
+/// Most letters to ask the width of in one go.
+const MAX_ASKED: i64 = 20000
+
+/// Room for `size` bytes, that Java fills with `pon`.
+@export("Java_app_isora_browser_Motor_lugar")
+pub fn lugar(env: u64, class: u64, size: i64) -> u64 {
+    provide { Memory } { if size <= 0 { 0 } else { Memory.take(size.to_u64()) } }
+}
+
+@export("Java_app_isora_browser_Motor_suelta")
+pub fn suelta(env: u64, class: u64, at: u64) {
+    provide { Memory } { if at != 0 { Memory.give(at) } }
+}
+
+@export("Java_app_isora_browser_Motor_pon")
+pub fn pon(env: u64, class: u64, at: u64, value: i64) {
+    provide { std.Unsafe } { set(at, 0, value) }
+}
+
+@export("Java_app_isora_browser_Motor_lee")
+pub fn lee(env: u64, class: u64, at: u64) -> i64 {
+    provide { std.Unsafe } { get(at, 0) }
+}
+
+/// Lays out a page `width` pixels wide. `input` has it with what has been
+/// downloaded so far, and `fonts` the widths of the letters. What to draw, and
+/// what is missing, is left in room of its own, with its size in front.
+@export("Java_app_isora_browser_Motor_hace")
+pub fn hace(env: u64, class: u64, input: [u8], fonts: u64, width: i64, height: i64) -> u64 {
+    provide { Memory, std.Unsafe } {
+        handed(made(input, fonts, width, height))
+    }
+}
+
+/// Where what was typed in the address bar leads, as text in room of its own.
+@export("Java_app_isora_browser_Motor_destino")
+pub fn destino(env: u64, class: u64, typed: [u8], engine: i64) -> u64 {
+    let out: Vec<i64> = []
+    put_text(mut out, destination(std.text.from_utf8_lossy(typed), engine))
+    provide { Memory, std.Unsafe } { handed(out) }
+}
+
+/// Copies the cells to room that Java lets go, with their number in front.
+priv fn handed(out: Vec<i64>) -> u64 needs { Memory, std.Unsafe } {
+    let at = Memory.take((out.len() + 1) * 8)
+    if at == 0 { return 0 }
+    set(at, 0, out.len().to_i64())
+    for i in 0..out.len() {
+        set(at, i + 1, out[i])
+    }
+    at
+}
+
+priv fn set(at: u64, cell: u64, value: i64) needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<i64>(at).write_at(cell, value)
+}
+
+priv fn get(at: u64, cell: u64) -> i64 needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<i64>(at).read_at(cell)
+}
+
+/// A font as one number, that Java takes apart.
+pub fn packed(f: page.Font) -> i64 {
+    let family: i64 = match f.family {
+        .Serif | .Georgia | .Cambria => 1,
+        .Mono | .Courier => 2,
+        _ => 0,
+    }
+    f.size * 64 + family * 4 + (if f.bold { 2 } else { 0 }) + (if f.italic { 1 } else { 0 })
+}
+
+/// The widths that Java left at `at`: how many fonts, how many things were
+/// missing, how many letters; then each font, the letters in order, and room
+/// for what is missing.
+layer Table(at: u64): page.Fonts needs { std.Unsafe } {
+    fn metrics(font: page.Font) -> page.Metrics {
+        let place = font_at(at, packed(font))
+        if place == 0 {
+            page.Metrics { up: font.size * 93 / 100, down: font.size * 24 / 100, gap: 0 }
+        } else {
+            page.Metrics { up: get(at, place + 1), down: get(at, place + 2), gap: get(at, place + 3) }
+        }
+    }
+    fn widths(font: page.Font) -> Vec<i64> {
+        let place = font_at(at, packed(font))
+        if place == 0 { ask(at, 0 - packed(font)) }
+        let out: Vec<i64> = []
+        out.reserve(384)
+        for i in 0..384u64 {
+            out.push(if place == 0 { font.size / 2 } else { get(at, place + 4 + i) })
+        }
+        out
+    }
+    fn width(font: page.Font, text: str) -> i64 {
+        let place = font_at(at, packed(font))
+        let n: i64 = 0
+        for c in text.chars() {
+            let code = c.to_i64()
+            if place == 0 {
+                n += font.size
+            } else if code < 384 {
+                n += get(at, place + 4 + code.to_u64())
+            } else {
+                n += letter(at, packed(font) * 2097152 + code, font.size)
+            }
+        }
+        n
+    }
+}
+
+/// Where the font is among the cells, or 0.
+priv fn font_at(at: u64, name: i64) -> u64 needs { std.Unsafe } {
+    let count = get(at, 0).to_u64()
+    for i in 0..count {
+        if get(at, 4 + i * CELLS) == name { return 4 + i * CELLS }
+    }
+    0
+}
+
+/// The width of one letter, which is asked for if it is not there.
+priv fn letter(at: u64, name: i64, size: i64) -> i64 needs { std.Unsafe } {
+    let base = 4 + get(at, 0).to_u64() * CELLS
+    let low: u64 = 0
+    let high = get(at, 2).to_u64()
+    while low < high {
+        let mid = (low + high) / 2
+        let have = get(at, base + mid * 2)
+        if have == name { return get(at, base + mid * 2 + 1) }
+        if have < name { low = mid + 1 } else { high = mid }
+    }
+    ask(at, name)
+    size
+}
+
+/// Notes that the width of something is missing.
+priv fn ask(at: u64, name: i64) needs { std.Unsafe } {
+    let so_far = get(at, 1)
+    if so_far >= MAX_ASKED { return }
+    let base = 4 + get(at, 0).to_u64() * CELLS + get(at, 2).to_u64() * 2
+    set(at, base + so_far.to_u64(), name)
+    set(at, 1, so_far + 1)
+}
+
+priv fn number_in(mut r: std.bytes.Reader) -> i64 {
+    (r.u64_le() ?? 0).to_i64()
+}
+
+priv fn text_in(mut r: std.bytes.Reader) -> str {
+    let size = r.u64_le() ?? 0
+    let bytes = r.take(size) ?? []
+    std.text.from_utf8_lossy(bytes)
+}
+
+/// Its length, and its bytes eight to a cell.
+priv fn put_text(mut out: Vec<i64>, text: str) {
+    out.push(text.len().to_i64())
+    let i: u64 = 0
+    while i < text.len() {
+        let low: i64 = 0
+        let high: i64 = 0
+        for k in 0..4u64 {
+            let b = 3 - k
+            low = low * 256 + (if i + b < text.len() { text.byte(i + b).to_i64() } else { 0 })
+            high = high * 256 + (if i + b + 4 < text.len() { text.byte(i + b + 4).to_i64() } else { 0 })
+        }
+        // The top half goes with its sign, so that it fits.
+        if high >= 2147483648 { high -= 4294967296 }
+        out.push(high * 4294967296 + low)
+        i += 8
+    }
+}
+
+/// The place of `one` in the list, where it is put if it was not there.
+priv fn place_of(mut all: Vec<str>, one: str) -> i64 {
+    if one.is_empty() { return -1 }
+    for i in 0..all.len() {
+        if all[i] == one { return i.to_i64() }
+    }
+    all.push(one.clone())
+    all.len().to_i64() - 1
+}
+
+/// The colour in the middle of a gradient, which is painted flat.
+priv fn middle(p: page.Page, i: page.Item) -> u32 {
+    if i.node == 0 || p.styles[i.node].gradient == 0 { return i.color }
+    let text = p.doc.names[p.styles[i.node].gradient].clone()
+    let w = i.w.to_f32()
+    let h = i.h.to_f32()
+    if page.read_gradient(text, w, h, 1.0) is .Some(g) {
+        let c = page.gradient_at(g, w / 2.0, h / 2.0)
+        let a = part(c.a)
+        if a > 40 { return a * 16777216 + part(c.r) * 65536 + part(c.g) * 256 + part(c.b) }
+    }
+    i.color
+}
+
+priv fn part(v: f32) -> u32 {
+    if v <= 0.0 { 0 } else if v >= 1.0 { 255 } else { (v * 255.0).to_u32() }
+}
+
+/// The page as cells: `Pagina.java` reads them.
+pub fn made(input: [u8], fonts: u64, width: i64, height: i64) -> Vec<i64> needs { std.Unsafe } {
+    let r = std.bytes.Reader.new(input)
+    let url = text_in(mut r)
+    let doc = html.parse(text_in(mut r))
+    let sheet_urls: Vec<str> = []
+    let sheet_texts: Vec<str> = []
+    for _ in 0..number_in(mut r) {
+        sheet_urls.push(text_in(mut r))
+        sheet_texts.push(text_in(mut r))
+    }
+    let picture_urls: Vec<str> = []
+    let sizes: Vec<i64> = []
+    for _ in 0..number_in(mut r) {
+        picture_urls.push(text_in(mut r))
+        sizes.push(number_in(mut r))
+        sizes.push(number_in(mut r))
+    }
+    let out: Vec<i64> = []
+    let title = ""
+    if doc.query(0, "title") is .Some(t) { title = doc.text_content(t).trim().clone() }
+    put_text(mut out, title)
+    // The style sheets in order, and those still to be downloaded.
+    let styles: Vec<str> = []
+    let lacking: Vec<str> = []
+    let at = doc.next_in_tree(0, 0)
+    while at != dom.NONE {
+        if doc.nodes[at].kind is .Element && styles.len() < MAX_SHEETS {
+            let name = doc.name_of(at)
+            let media = doc.attr(at, "media") ?? ""
+            let wanted = media.is_empty() || css.media_applies(media, width)
+            if name == "style" && wanted {
+                styles.push(whole_urls(doc.text_content(at), url))
+            } else if name == "link" && wanted && is_sheet(page.lower(doc.attr(at, "rel") ?? "")) {
+                let target = resolve(url, doc.attr(at, "href") ?? "")
+                let have = false
+                for i in 0..sheet_urls.len() {
+                    if !have && sheet_urls[i] == target {
+                        styles.push(sheet_texts[i].clone())
+                        have = true
+                    }
+                }
+                if !have && !target.is_empty() { let _ = place_of(mut lacking, target) }
+            }
+        }
+        at = doc.next_in_tree(0, at)
+    }
+    out.push(lacking.len().to_i64())
+    for one in lacking {
+        put_text(mut out, one)
+    }
+    if !lacking.is_empty() { return out }
+    let p = page.prepare(move doc, styles, width)
+    // A place for every picture, with its real size once it is known.
+    let pictures: Vec<str> = []
+    let node = p.doc.next_in_tree(0, 0)
+    while node != dom.NONE {
+        if p.doc.nodes[node].kind is .Element && !(p.styles[node].display is .None) {
+            let name = p.doc.name_of(node)
+            if name == "img" || name == "svg" {
+                let w = attr_size(p.doc, node, "width")
+                let h = attr_size(p.doc, node, "height")
+                if name == "svg" {
+                    if w <= 0 { w = 24 }
+                    if h <= 0 { h = 24 }
+                } else if pictures.len() < MAX_PICTURES {
+                    let target = picture_url(p.doc, node, url)
+                    let _ = place_of(mut pictures, target)
+                    for i in 0..picture_urls.len() {
+                        if picture_urls[i] == target && sizes[i * 2] > 0 {
+                            w = sizes[i * 2]
+                            h = sizes[i * 2 + 1]
+                        }
+                    }
+                }
+                p.media.push(page.Media { node: node, w: w, h: h })
+            }
+        }
+        node = p.doc.next_in_tree(0, node)
+    }
+    let l = provide { Table(fonts) } { page.lay_out(p, width, height) }
+    out.push(p.canvas.to_i64())
+    out.push(l.height)
+    out.push(pictures.len().to_i64())
+    for one in pictures {
+        put_text(mut out, one)
+    }
+    let links: Vec<str> = []
+    let link_nodes: Vec<u64> = []
+    let link_places: Vec<i64> = []
+    let count_at = out.len()
+    out.push(0)
+    let count: i64 = 0
+    for i in l.items {
+        let kind: i64 = match i.paint {
+            .Fill => 1,
+            .Text => 2,
+            .Image => 3,
+            .Nothing => 0,
+        }
+        let color = if kind == 1 { middle(p, i) } else { i.color }
+        if i.w <= 0 || i.h <= 0 || (kind == 0 && i.link == 0) || (kind == 1 && color < 0x01000000 && i.edge == 0 && i.link == 0) {
+            continue
+        }
+        let link: i64 = -1
+        if i.link != 0 {
+            let seen = false
+            for k in 0..link_nodes.len() {
+                if link_nodes[k] == i.link {
+                    link = link_places[k]
+                    seen = true
+                    break
+                }
+            }
+            if !seen {
+                link = place_of(mut links, resolve(url, p.doc.attr(i.link, "href") ?? ""))
+                link_nodes.push(i.link)
+                link_places.push(link)
+            }
+        }
+        // What is turned keeps its place, but not its angle.
+        let shown = page.extent(l, i)
+        let flat = i.turn == 0 || kind == 2
+        if !flat && (shown.x1 <= shown.x0 || shown.y1 <= shown.y0) { continue }
+        count += 1
+        out.push(kind)
+        out.push(if flat { i.x } else { shown.x0 })
+        out.push(if flat { i.y } else { shown.y0 })
+        out.push(if flat { i.w } else { shown.x1 - shown.x0 })
+        out.push(if flat { i.h } else { shown.y1 - shown.y0 })
+        out.push(color.to_i64())
+        out.push(i.radius)
+        out.push(i.edge)
+        out.push(i.edge_color.to_i64())
+        out.push(packed(i.font))
+        out.push(if !i.underline { 0 } else if i.line_color == 0 { i.color.to_i64() } else { i.line_color.to_i64() })
+        out.push(link)
+        let which: i64 = -1
+        if kind == 3 && p.doc.name_of(i.node) == "img" {
+            let shows = picture_url(p.doc, i.node, url)
+            for k in 0..pictures.len() {
+                if !shows.is_empty() && pictures[k] == shows { which = k.to_i64() }
+            }
+        }
+        out.push(which)
+        out.push(i.clip.x0)
+        out.push(i.clip.y0)
+        out.push(i.clip.x1)
+        out.push(i.clip.y1)
+        if kind == 2 { put_text(mut out, i.text) }
+    }
+    out[count_at] = count
+    out.push(links.len().to_i64())
+    for one in links {
+        put_text(mut out, one)
+    }
+    out
+}

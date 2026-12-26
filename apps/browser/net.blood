@@ -1,0 +1,179 @@
+namespace browser
+
+/// HTTP and HTTPS GET through WinHTTP, so TLS and certificate checks are
+/// Windows' own (Schannel). Calls block the calling thread.
+pub extern service WinHttp {
+    fn open(@ptr agent: [u16], access: u32, proxy: u64, bypass: u64, flags: u32) -> u64 = "WinHttpOpen";
+    fn timeouts(handle: u64, resolve: i32, connect: i32, send: i32, receive: i32) -> i32 = "WinHttpSetTimeouts";
+    fn connect(session: u64, @ptr host: [u16], port: u16, reserved: u32) -> u64 = "WinHttpConnect";
+    fn open_request(connection: u64, @ptr verb: [u16], @ptr path: [u16], version: u64, referrer: u64, accept: u64, flags: u32) -> u64 = "WinHttpOpenRequest";
+    fn send(request: u64, headers: u64, headers_len: u32, body: u64, body_len: u32, total: u32, context: u64) -> i32 = "WinHttpSendRequest";
+    fn receive(request: u64, reserved: u64) -> i32 = "WinHttpReceiveResponse";
+    fn read(request: u64, @ptr mut buffer: [u8], size: u32, mut got: u32) -> i32 = "WinHttpReadData";
+    fn close(handle: u64) -> i32 = "WinHttpCloseHandle";
+}
+
+/// Largest page accepted.
+pub const MAX_BYTES: u64 = 4_194_304
+
+pub struct Url {
+    pub secure: bool
+    pub host: str
+    pub port: u16
+    pub path: str
+}
+
+pub struct Page {
+    pub ok: bool
+    pub body: str
+}
+
+priv fn wide(s: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for c in s.chars() {
+        if c < 0x10000 {
+            out.push(c.to_u16())
+        } else {
+            let v = c - 0x10000
+            out.push((0xD800 + v / 1024).to_u16())
+            out.push((0xDC00 + v % 1024).to_u16())
+        }
+    }
+    out.push(0)
+    out
+}
+
+/// Splits an `http` or `https` URL. A missing scheme means `https`.
+pub fn parse_url(text: str) -> Option<Url> {
+    let rest: str = text.trim().clone()
+    let secure = true
+    if rest.starts_with("https://") {
+        rest = rest[8..rest.len()].clone()
+    } else if rest.starts_with("http://") {
+        rest = rest[7..rest.len()].clone()
+        secure = false
+    } else if rest.contains("://") {
+        return .None
+    }
+    let end: u64 = 0
+    while end < rest.len() && rest.byte(end) != '/' && rest.byte(end) != '?' && rest.byte(end) != '#' {
+        end += 1
+    }
+    let authority: str = rest[0..end].clone()
+    let path: str = rest[end..rest.len()].clone()
+    let port: u16 = if secure { 443 } else { 80 }
+    let host = authority.clone()
+    let colon: u64 = 0
+    while colon < authority.len() && authority.byte(colon) != ':' {
+        colon += 1
+    }
+    if colon < authority.len() {
+        host = authority[0..colon].clone()
+        let number: u64 = 0
+        for i in (colon + 1)..authority.len() {
+            let d = authority.byte(i)
+            if d < '0' || d > '9' || number > 65535 {
+                return .None
+            }
+            number = number * 10 + (d - '0').to_u64()
+        }
+        if number == 0 || number > 65535 {
+            return .None
+        }
+        port = number.to_u16()
+    }
+    if host.is_empty() || host.contains(" ") || host.contains("@") {
+        return .None
+    }
+    if !path.starts_with("/") {
+        path = "/$path"
+    }
+    .Some(Url { secure: secure, host: host, port: port, path: path })
+}
+
+priv fn failed(move why: str) -> Page {
+    Page { ok: false, body: why }
+}
+
+/// Fallback for pages that are not UTF-8: every byte is one Latin-1 character.
+pub fn from_latin1(bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    for i in 0..bytes.len() {
+        let c = bytes[i]
+        if c < 128 {
+            out.push_byte(c)
+        } else {
+            out.push_byte(192 + c / 64)
+            out.push_byte(128 + c % 64)
+        }
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+/// Returns why it failed, or "".
+priv fn read_all(request: u64, mut data: std.bytes.Bytes) -> str needs { WinHttp } {
+    let chunk: Vec<u8> = []
+    for _ in 0..16384u64 {
+        chunk.push(0)
+    }
+    loop {
+        let got: u32 = 0
+        if WinHttp.read(request, mut chunk.items.slice_mut(0, 16384), 16384, mut got) == 0 {
+            return "Se cortó la descarga."
+        }
+        if got == 0 {
+            break
+        }
+        if data.len() + got.to_u64() > MAX_BYTES {
+            return "La página es demasiado grande."
+        }
+        for i in 0..got.to_u64() {
+            data.push_byte(chunk[i])
+        }
+    }
+    ""
+}
+
+/// Downloads `url`, following redirects.
+pub fn fetch(url: str) -> Page needs { WinHttp } {
+    let data = std.bytes.Bytes.new()
+    let why = download(url, mut data)
+    if !why.is_empty() {
+        return failed(why)
+    }
+    try {
+        Page { ok: true, body: data.to_str()? }
+    } catch {
+        std.Malformed { .. } => Page { ok: true, body: from_latin1(data.view_of()) },
+    }
+}
+
+/// Fills `data` with the bytes at `url`; returns why it failed, or "".
+pub fn download(url: str, mut data: std.bytes.Bytes) -> str needs { WinHttp } {
+    let .Some(u) = parse_url(url) else { return "Dirección no válida." }
+    let agent = wide("BloodEngine/0.1")
+    let session = WinHttp.open(agent, 4, 0, 0, 0)
+    if session == 0 {
+        return "No se pudo iniciar WinHTTP."
+    }
+    defer { let _ = WinHttp.close(session) }
+    let _ = WinHttp.timeouts(session, 8000, 8000, 8000, 15000)
+    let host = wide(u.host)
+    let connection = WinHttp.connect(session, host, u.port, 0)
+    if connection == 0 {
+        return "No se pudo conectar."
+    }
+    defer { let _ = WinHttp.close(connection) }
+    let verb = wide("GET")
+    let path = wide(u.path)
+    let flags: u32 = if u.secure { 0x00800000 } else { 0 }
+    let request = WinHttp.open_request(connection, verb, path, 0, 0, 0, flags)
+    if request == 0 {
+        return "No se pudo crear la petición."
+    }
+    defer { let _ = WinHttp.close(request) }
+    if WinHttp.send(request, 0, 0, 0, 0, 0, 0) == 0 || WinHttp.receive(request, 0) == 0 {
+        return "El servidor no respondió o el certificado no es válido."
+    }
+    read_all(request, mut data)
+}

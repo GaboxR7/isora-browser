@@ -1,0 +1,614 @@
+namespace browser
+
+const BOOKMARK_FILE: str = "marcadores.txt"
+const HISTORY_FILE: str = "historial.txt"
+const SESSION_FILE: str = "sesion.txt"
+const MAX_HISTORY: u64 = 200
+
+pub enum Msg {
+    Address { text: str }
+    Query { text: str }
+    Go
+    Search
+    Back
+    Forward
+    Reload
+    Star
+    Open { url: str }
+    FormText { index: u64, text: str }
+    Submit { index: u64 }
+    ClearHistory
+    Load
+    NextImage
+    OpenEdge
+    Reopen
+    Source
+    Find { text: str }
+    Zoom { bigger: bool }
+    NewTab
+    SelectTab { index: u64 }
+    CloseTab { index: u64 }
+}
+
+pub struct State {
+    pub address: str
+    pub query: str
+    pub current: str
+    pub status: str
+    pub lines: Vec<Line>
+    pub back: Vec<str>
+    pub ahead: Vec<str>
+    pub bookmarks: Vec<Entry>
+    pub visits: Vec<Entry>
+    pub title: str
+    pub forms: Vec<Form>
+    pub typed: Vec<str>
+    /// The navigation waiting for the window to show that it is loading.
+    pub pending: Vec<Msg>
+    pub tabs: Vec<Tab>
+    pub active: u64
+    pub find: str = ""
+    pub zoom: u64 = 100
+    pub cache: Vec<Cached> = []
+    pub closed: Vec<str> = []
+    pub wanted: Vec<str> = []
+    pub pictures: Vec<Picture> = []
+    pub decoded: Vec<Decoded> = []
+    pub slots: Vec<ui.ImageId> = []
+}
+
+priv fn read_list(path: str) -> Vec<Entry> needs { std.sys.Fs } {
+    try {
+        deserialize(std.sys.Fs.read_text(path)?)
+    } catch {
+        // No file yet means an empty list.
+        std.sys.IoError { .. } => [],
+        std.Malformed { .. } => [],
+    }
+}
+
+priv fn save_list(mut s: State, path: str, text: str) needs { std.sys.Fs } {
+    try {
+        std.sys.write_text(path, text)?
+    } catch {
+        std.sys.IoError { .. } => s.status = "No pude guardar $path.",
+    }
+}
+
+priv fn link(mut out: Vec<Line>, text: str, href: str) {
+    out.push(Line { text: text.clone(), heading: false, href: href.clone() })
+}
+
+priv fn heading_line(mut out: Vec<Line>, text: str) {
+    out.push(Line { text: text.clone(), heading: true, href: "" })
+}
+
+priv fn entry_links(mut out: Vec<Line>, list: Vec<Entry>, limit: u64) {
+    let shown: u64 = 0
+    let i = list.len()
+    while i > 0 && shown < limit {
+        i -= 1
+        let label = if list[i].title.is_empty() { list[i].url.clone() } else { list[i].title.clone() }
+        link(mut out, label, list[i].url)
+        shown += 1
+    }
+    if shown == 0 {
+        out.push(Line { text: "Todavía no hay nada aquí.", heading: false, href: "" })
+    }
+}
+
+priv fn internal_page(mut s: State, url: str) {
+    let out: Vec<Line> = []
+    if url == BOOKMARKS {
+        s.title = "Marcadores"
+        heading_line(mut out, "Marcadores")
+        entry_links(mut out, s.bookmarks, 200)
+    } else if url == HISTORY {
+        s.title = "Historial"
+        heading_line(mut out, "Historial")
+        entry_links(mut out, s.visits, 200)
+    } else {
+        s.title = "Inicio"
+        heading_line(mut out, "Marcadores")
+        entry_links(mut out, s.bookmarks, 12)
+        heading_line(mut out, "Visitado hace poco")
+        entry_links(mut out, s.visits, 8)
+    }
+    s.lines = out
+    s.status = ""
+}
+
+/// Shows `url` without touching the back and forward stacks.
+priv fn show(mut s: State, url: str) needs { WinHttp, Bridge, std.sys.Fs } {
+    s.current = url.clone()
+    s.forms.clear()
+    s.typed.clear()
+    s.address = if url == HOME { "" } else { url.clone() }
+    if url.starts_with("blood:") {
+        internal_page(mut s, url)
+        return
+    }
+    let page = fetch(url)
+    if !page.ok {
+        s.lines = []
+        s.title = ""
+        s.status = page.body.clone()
+        return
+    }
+    let tagged = page.body.trim().starts_with("<")
+    let doc = parse_page(page.body)
+    prune_hidden(mut doc)
+    s.lines = if tagged { lines_of(doc, url) } else { lines(page.body, url) }
+    s.forms = forms_of(doc, url)
+    for _ in 0..s.forms.len() {
+        s.typed.push("")
+    }
+    s.title = title_of(doc)
+    s.status = s.title.clone()
+    remember(mut s.cache, Cached { url: url.clone(), title: s.title.clone(), lines: s.lines.clone(), forms: s.forms.clone() })
+    s.visits.push(Entry { url: url.clone(), title: s.title.clone() })
+    if s.visits.len() > MAX_HISTORY {
+        s.visits = s.visits.slice(s.visits.len() - MAX_HISTORY, s.visits.len())
+    }
+    let text = serialize(s.visits)
+    save_list(mut s, HISTORY_FILE, text)
+}
+
+/// Going back or forward reuses a recent page instead of downloading it again.
+priv fn revisit(mut s: State, url: str) needs { WinHttp, Bridge, std.sys.Fs } {
+    for i in 0..s.cache.len() {
+        if s.cache[i].url == url {
+            s.current = url.clone()
+            s.address = url.clone()
+            s.title = s.cache[i].title.clone()
+            s.status = s.title.clone()
+            s.lines = s.cache[i].lines.clone()
+            s.forms = s.cache[i].forms.clone()
+            s.typed.clear()
+            for _ in 0..s.forms.len() {
+                s.typed.push("")
+            }
+            return
+        }
+    }
+    show(mut s, url)
+}
+
+priv fn visit(mut s: State, url: str) needs { WinHttp, Bridge, std.sys.Fs } {
+    if !s.current.is_empty() && s.current != url {
+        s.back.push(s.current.clone())
+        s.ahead.clear()
+    }
+    let target = unwrap_redirect(url)
+    show(mut s, target)
+}
+
+priv fn bookmarked(s: State) -> bool {
+    for e in s.bookmarks {
+        if e.url == s.current {
+            return true
+        }
+    }
+    false
+}
+
+priv fn toggle_bookmark(mut s: State) needs { std.sys.Fs } {
+    if s.current.starts_with("blood:") {
+        s.status = "Abre una página web para guardarla."
+        return
+    }
+    let kept: Vec<Entry> = []
+    let found = false
+    for e in s.bookmarks {
+        if e.url == s.current {
+            found = true
+        } else {
+            kept.push(Entry { url: e.url.clone(), title: e.title.clone() })
+        }
+    }
+    if !found {
+        kept.push(Entry { url: s.current.clone(), title: s.title.clone() })
+    }
+    s.bookmarks = kept
+    s.status = if found { "Marcador quitado." } else { "Marcador guardado." }
+    let text = serialize(s.bookmarks)
+    save_list(mut s, BOOKMARK_FILE, text)
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(12.0) })
+    let scale = s.zoom.to_f32() / 100.0
+    let plain = v.style(ui.Style { font: ui.Font.sized(15.0 * scale, ui.FACE_REGULAR) })
+    let big = v.style(ui.Style { font: ui.Font.sized(22.0 * scale, ui.FACE_SEMIBOLD) })
+    let logo = v.style(ui.Style { font: ui.Font.sized(40.0, ui.FACE_SEMIBOLD), color: .Some(t.accent) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let strip = v.style(ui.Style { bg: .Some(t.bg) })
+    let tab_on = v.style(ui.Style { bg: .Some(t.surface), radius: 8.0, font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
+    let tab_off = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.muted), radius: 8.0, font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let star = if bookmarked(s) { "★" } else { "☆" }
+    v.col("root", ui.Box { h: .Fill, gap: 8.0, style: root }) { mut v =>
+        v.row("tabs", ui.Box { gap: 2.0, align: .Center, style: strip }) { mut v =>
+            for i in 0..s.tabs.len() {
+                let on = i == s.active
+                let label = if on { tab_label(s.title, s.current) } else { tab_label(s.tabs[i].title, s.tabs[i].current) }
+                v.row("t${i}", ui.Box { align: .Center, style: if on { tab_on } else { tab_off } }) { mut v =>
+                    v.button_styled("open", label, if on { tab_on } else { tab_off }, .SelectTab(i))
+                    v.button_styled("shut", "×", if on { tab_on } else { tab_off }, .CloseTab(i))
+                }
+            }
+            v.button_styled("plus", "+", tab_off, .NewTab)
+        }
+        v.key(ui.KeyIn.Char('t'), ui.Mods { cmd: true }, .NewTab)
+        v.key(ui.KeyIn.Char('w'), ui.Mods { cmd: true }, .CloseTab(s.active))
+        v.row("bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            v.button("back", "◀", .Back)
+            v.button("ahead", "▶", .Forward)
+            v.button("reload", "⟳", .Reload)
+            v.button("home", "⌂", .Open(HOME.clone()))
+            v.field("url", "Dirección o búsqueda", s.address, ui.FieldSpec {}, { move text => Msg.Address(text) })
+            v.on_key(ui.KeyIn.Enter, ui.Mods {}, .Go)
+            v.button("go", "Ir", .Go)
+            v.button("star", star, .Star)
+        }
+        v.row("menu", ui.Box { gap: 6.0 }) { mut v =>
+            v.button("marks", "Marcadores", .Open(BOOKMARKS.clone()))
+            v.button("visits", "Historial", .Open(HISTORY.clone()))
+            v.field("find", "Buscar en la página", s.find, ui.FieldSpec {}, { move text => Msg.Find(text) })
+            v.button("smaller", "A−", .Zoom(false))
+            v.button("bigger", "A+", .Zoom(true))
+            v.button("edge", "Vídeo / abrir en Edge", .OpenEdge)
+        }
+        v.key(ui.KeyIn.Left, ui.Mods { opt: true }, .Back)
+        v.key(ui.KeyIn.Right, ui.Mods { opt: true }, .Forward)
+        v.key(ui.KeyIn.F(5), ui.Mods {}, .Reload)
+        v.key(ui.KeyIn.Char('t'), ui.Mods { cmd: true, shift: true }, .Reopen)
+        v.key(ui.KeyIn.Char('u'), ui.Mods { cmd: true }, .Source)
+        v.key(ui.KeyIn.Char('='), ui.Mods { cmd: true }, .Zoom(true))
+        v.key(ui.KeyIn.Char('-'), ui.Mods { cmd: true }, .Zoom(false))
+        v.key(ui.KeyIn.Char('d'), ui.Mods { cmd: true }, .Star)
+        v.key(ui.KeyIn.Char('h'), ui.Mods { cmd: true }, .Open(HISTORY.clone()))
+        v.text("status", s.status, muted)
+        v.scroll("page", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+            if s.current == HOME {
+                v.text("logo", "Nueva pestaña", logo)
+                v.row("search", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    v.field("q", "Buscar en la web", s.query, ui.FieldSpec {}, { move text => Msg.Query(text) })
+                    v.on_key(ui.KeyIn.Enter, ui.Mods {}, .Search)
+                    v.button("find", "Buscar", .Search)
+                }
+            }
+            if s.current == HISTORY && !s.visits.is_empty() {
+                v.button("clear", "Borrar historial", .ClearHistory)
+            }
+            for i in 0..s.forms.len() {
+                v.row("f${i}", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    v.field("in", s.forms[i].label, s.typed[i], ui.FieldSpec {}, { move text => Msg.FormText { index: i, text: text } })
+                    v.on_key(ui.KeyIn.Enter, ui.Mods {}, .Submit(i))
+                    v.button("send", "Buscar", .Submit(i))
+                }
+            }
+            for i in 0..s.lines.len() {
+                if !found(s.lines[i].text, s.find) {
+                    continue
+                }
+                if !s.lines[i].image.is_empty() {
+                    let shown = false
+                    for p in s.pictures {
+                        if p.url == s.lines[i].image {
+                            v.image("l${i}", ui.Size { w: p.w.to_f32(), h: p.h.to_f32() }, s.slots[p.slot])
+                            shown = true
+                            break
+                        }
+                    }
+                    if !shown {
+                        v.text("l${i}", "[imagen: ${s.lines[i].text}]", muted)
+                    }
+                    continue
+                }
+                if s.lines[i].href.is_empty() {
+                    v.text("l${i}", s.lines[i].text, if s.lines[i].heading { big } else { plain })
+                } else {
+                    v.button("l${i}", s.lines[i].text, .Open(s.lines[i].href.clone()))
+                }
+            }
+        }
+    }
+}
+
+priv fn keep_tab(mut s: State) {
+    s.tabs[s.active] = Tab {
+        address: s.address.clone(),
+        query: s.query.clone(),
+        current: s.current.clone(),
+        status: s.status.clone(),
+        title: s.title.clone(),
+        lines: s.lines.clone(),
+        back: s.back.clone(),
+        ahead: s.ahead.clone(),
+        forms: s.forms.clone(),
+        typed: s.typed.clone(),
+    }
+}
+
+priv fn load_tab(mut s: State, index: u64) {
+    s.active = index
+    s.find = ""
+    s.address = s.tabs[index].address.clone()
+    s.query = s.tabs[index].query.clone()
+    s.current = s.tabs[index].current.clone()
+    s.status = s.tabs[index].status.clone()
+    s.title = s.tabs[index].title.clone()
+    s.lines = s.tabs[index].lines.clone()
+    s.back = s.tabs[index].back.clone()
+    s.ahead = s.tabs[index].ahead.clone()
+    s.forms = s.tabs[index].forms.clone()
+    s.typed = s.tabs[index].typed.clone()
+    // A page can be out of date: rebuild the ones made from the stored lists.
+    if s.current.starts_with("blood:") {
+        let url = s.current.clone()
+        internal_page(mut s, url)
+    }
+}
+
+pub fn select_tab(mut s: State, index: u64) {
+    if index >= s.tabs.len() || index == s.active {
+        return
+    }
+    s.pending.clear()
+    keep_tab(mut s)
+    load_tab(mut s, index)
+}
+
+pub fn new_tab(mut s: State) {
+    if s.tabs.len() >= MAX_TABS {
+        s.status = "Hay demasiadas pestañas abiertas."
+        return
+    }
+    s.pending.clear()
+    keep_tab(mut s)
+    let fresh = empty_tab()
+    fresh.current = HOME.clone()
+    s.tabs.push(move fresh)
+    let last = s.tabs.len() - 1
+    load_tab(mut s, last)
+}
+
+/// Closing the only tab leaves a new one.
+pub fn close_tab(mut s: State, index: u64) {
+    if index >= s.tabs.len() {
+        return
+    }
+    s.pending.clear()
+    keep_tab(mut s)
+    let gone: str = s.tabs[index].current.clone()
+    if gone.starts_with("http") {
+        s.closed.push(gone)
+    }
+    let kept: Vec<Tab> = []
+    for i in 0..s.tabs.len() {
+        if i != index {
+            kept.push(s.tabs[i].clone())
+        }
+    }
+    if kept.is_empty() {
+        let fresh = empty_tab()
+        fresh.current = HOME.clone()
+        kept.push(move fresh)
+    }
+    let next = if index < s.active { s.active - 1 } else { std.num.min(s.active, kept.len() - 1) }
+    s.tabs = kept
+    load_tab(mut s, next)
+}
+
+priv fn load_if_needed(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if unloaded(s) {
+        s.pending.clear()
+        s.pending.push(.Reload)
+        s.status = "Cargando…"
+        cmds.after(std.time.millis(60), .Load)
+    }
+}
+
+/// Starts loading the images of whatever page is now showing.
+priv fn queue_images(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.pictures.clear()
+    s.decoded.clear()
+    s.wanted = wanted_images(s.lines)
+    if !s.wanted.is_empty() {
+        cmds.after(std.time.millis(60), .NextImage)
+    }
+}
+
+/// The only step that needs the window: handing decoded pixels to the GPU.
+priv fn upload(mut s: State, mut sh: ui.Window) needs { ui.WindowHost } {
+    for i in 0..s.decoded.len() {
+        let slot = s.pictures.len()
+        let w = s.decoded[i].w
+        let h = s.decoded[i].h
+        if slot < s.slots.len() {
+            s.slots[slot] = sh.replace_image(s.slots[slot], s.decoded[i].rgba, w, h)
+        } else {
+            s.slots.push(sh.upload_image(s.decoded[i].rgba, w, h))
+        }
+        s.pictures.push(Picture { url: s.decoded[i].url.clone(), slot: slot, w: w, h: h })
+    }
+    s.decoded.clear()
+}
+
+/// Typing is applied at once; anything that may use the network waits one
+/// frame so the window can say it is loading.
+priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { WinHttp, Bridge, Shell, std.sys.Fs } {
+    match move msg {
+        .Address(text) => s.address = text,
+        .Query(text) => s.query = text,
+        .FormText { index, text } => {
+            if index < s.typed.len() {
+                s.typed[index] = text
+            }
+        },
+        .Load => {
+            if (try s.pending.pop()).ok() is .Some(next) {
+                run(mut s, move next)
+                queue_images(mut s, mut cmds)
+            }
+        },
+        .Star => toggle_bookmark(mut s),
+        .Find(text) => s.find = text,
+        .Zoom(bigger) => {
+            if bigger && s.zoom < 200 {
+                s.zoom += 10
+            } else if !bigger && s.zoom > 60 {
+                s.zoom -= 10
+            }
+        },
+        .NewTab => {
+            new_tab(mut s)
+            queue_images(mut s, mut cmds)
+        },
+        .NextImage => {
+            if !s.wanted.is_empty() {
+                let url = s.wanted[0].clone()
+                s.wanted = s.wanted.slice(1, s.wanted.len())
+                if load_picture(url) is .Some(picture) {
+                    s.decoded.push(move picture)
+                }
+                if !s.wanted.is_empty() {
+                    cmds.after(std.time.millis(30), .NextImage)
+                }
+            }
+        },
+        .OpenEdge => {
+            if s.current.starts_with("http") {
+                let verb = wide("open")
+                let target = wide("microsoft-edge:${s.current}")
+                let _ = Shell.execute(0, verb, target, 0, 0, 1)
+            }
+        },
+        .SelectTab(index) => {
+            select_tab(mut s, index)
+            queue_images(mut s, mut cmds)
+            load_if_needed(mut s, mut cmds)
+        },
+        .CloseTab(index) => {
+            close_tab(mut s, index)
+            queue_images(mut s, mut cmds)
+            load_if_needed(mut s, mut cmds)
+        },
+        other => {
+            s.find = ""
+            s.pending.clear()
+            s.pending.push(move other)
+            s.status = "Cargando…"
+            cmds.after(std.time.millis(60), .Load)
+        },
+    }
+}
+
+priv fn run(mut s: State, move msg: Msg) needs { WinHttp, Bridge, std.sys.Fs } {
+    match move msg {
+        .Submit(index) => {
+            if index < s.forms.len() {
+                let url = form_url(s.forms[index], s.typed[index])
+                visit(mut s, url)
+            }
+        },
+        .ClearHistory => {
+            s.visits.clear()
+            save_list(mut s, HISTORY_FILE, "")
+            internal_page(mut s, HISTORY)
+        },
+        .Go => {
+            let url = destination(s.address)
+            visit(mut s, url)
+        },
+        .Search => {
+            if !s.query.trim().is_empty() {
+                let url = destination(s.query)
+                s.query = ""
+                visit(mut s, url)
+            }
+        },
+        .Open(url) => visit(mut s, url),
+        .Back => {
+            if (try s.back.pop()).ok() is .Some(url) {
+                s.ahead.push(s.current.clone())
+                revisit(mut s, url)
+            }
+        },
+        .Forward => {
+            if (try s.ahead.pop()).ok() is .Some(url) {
+                s.back.push(s.current.clone())
+                revisit(mut s, url)
+            }
+        },
+        .Reload => {
+            let url = s.current.clone()
+            show(mut s, url)
+        },
+        .Reopen => {
+            if (try s.closed.pop()).ok() is .Some(url) {
+                new_tab(mut s)
+                visit(mut s, url)
+            }
+        },
+        .Source => {
+            if s.current.starts_with("http") {
+                let page = fetch(s.current)
+                if page.ok {
+                    let out: Vec<Line> = []
+                    for row in page.body.lines() {
+                        if out.len() < MAX_LINES {
+                            out.push(Line { text: row.clone(), heading: false, href: "" })
+                        }
+                    }
+                    s.lines = out
+                    s.forms.clear()
+                    s.typed.clear()
+                    s.status = "Código fuente. Recarga para volver a la página."
+                } else {
+                    s.status = page.body.clone()
+                }
+            }
+        },
+        // Handled by `update`.
+        _ => {},
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        provide { WinHttp, Bridge, Shell } {
+            provide { std.sys.Host } {
+                let args = std.os.args()
+                let state = State {
+                    address: "",
+                    query: "",
+                    current: "",
+                    status: "",
+                    lines: [],
+                    back: [],
+                    ahead: [],
+                    bookmarks: read_list(BOOKMARK_FILE),
+                    visits: read_list(HISTORY_FILE),
+                    title: "",
+                    forms: [],
+                    typed: [],
+                    pending: [],
+                    tabs: [empty_tab()],
+                    active: 0,
+                }
+                let start = if args.len() > 0 { destination(args[0]) } else { HOME.clone() }
+                restore_session(mut state, read_list(SESSION_FILE))
+                visit(mut state, start)
+                ui.run_hooked("Blood Engine", 1100.0, 750.0, move state, draw, { mut s, move msg, move sink =>
+                    let cmds = move sink
+                    update(mut s, move msg, mut cmds)
+                    let open = serialize(session_of(s))
+                    save_list(mut s, SESSION_FILE, open)
+                    cmds
+                }, { mut s, mut sh => upload(mut s, mut sh) })
+            }
+        }
+    }
+}
