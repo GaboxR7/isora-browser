@@ -1,10 +1,10 @@
 <p align="center"><img src="assets/isora.png" width="360" alt="Isora Browser"></p>
 
-<p align="center">A light browser for Windows 11, written in Blood and Rust.<br><b>English</b> · <a href="#español">Español</a> · <a href="#日本語">日本語</a></p>
+<p align="center">A light browser for Windows 11, written in Blood and Rust.</p>
 
-[![Isora playing a YouTube video](docs/poster.jpg)](docs/isora-en.mp4)
+https://github.com/user-attachments/assets/26bfcd97-a370-45fd-9f5e-b81498e06133
 
-**[Watch the video](docs/isora-en.mp4)** (36 s, with sound). The window in it has the look of an earlier build; the photos below show the present one. The memory shown is that of the table below. Suggestions, comments and account buttons were hidden for the filming, and the clip was raised from 30 to 60 frames per second. The music was made for this video; the four seconds of YouTube have their own sound, recorded in Isora, and belong to their owners.
+The video lasts 36 s and has sound ([file](docs/isora-en.mp4)). The window in it has the look of an earlier build; the photos below show the present one. The memory shown is that of the table below. Suggestions, comments and account buttons were hidden for the filming, and the clip was raised from 30 to 60 frames per second. The music was made for this video; the four seconds of YouTube have their own sound, recorded in Isora, and belong to their owners.
 
 ## What it does
 
@@ -59,43 +59,3 @@ How it is built: [BUILD.md](BUILD.md). What it is made with: [THIRD_PARTY.md](TH
 ## Licence
 
 **All rights reserved.** Isora is not open source. You may read the code here and use the published programs, without changes, for yourself and not for business. Copying, changing, sharing or reusing any part needs the owner's permission in writing. The terms are in [LICENSE](LICENSE); third-party parts keep their own licences.
-
----
-
-## Español
-
-Navegador ligero para Windows 11, escrito en Blood y Rust. **[Ver el video](docs/isora-es.mp4)** (36 s, con sonido). La ventana sale ahí con el aspecto de una versión anterior; las fotos muestran el actual.
-
-- **Dos motores.** Las páginas sencillas las dibuja el motor propio de Isora. El resto, YouTube incluido, lo muestra Chromium con el WebView2 que trae Windows. Puedes cambiar un sitio de uno a otro.
-- **Poca memoria en páginas sencillas.** El artículo de Wikipedia del video ocupa unos 43 MB, contando todos los procesos.
-- **Lo que esperas de un navegador.** Pestañas, marcadores, historial, descargas, incógnito, extensiones de las tiendas de Chrome y Edge, buscar en la página, imprimir y contraseñas guardadas. Importa marcadores, historial, descargas y extensiones de Edge, Chrome, Brave, Vivaldi, Opera y Chromium, marcadores e historial de Firefox, y marcadores desde un archivo de cualquier otro.
-- **Tres idiomas.** Español, inglés y japonés. Empieza en el de Windows.
-
-Con el mismo video de YouTube, en el mismo equipo, Isora usó unos 112 MB y Edge unos 535 MB (mediana entre los minutos 1 y 3). Al abrir el video los dos usan más. Es una sola máquina y un solo video: los tuyos pueden variar.
-
-**Instalar:** baja el `.zip` de **Releases**, descomprímelo y abre `ISORA.exe`. Deja `ISORA.celda.exe` en la misma carpeta. El programa no está firmado, así que Windows puede avisarte la primera vez.
-
-**Android:** hay una primera versión de prueba para Android 9 o más: el `.apk` de **Releases**. Nadie la ha probado aún en un teléfono, así que puede fallar. Android pide permiso para instalarla, porque no viene de una tienda. [BUILD.md](BUILD.md#android) cuenta cómo se arma.
-
-**Aún no tiene:** opción de navegador predeterminado, actualizaciones automáticas ni cuenta para sincronizar. Nadie externo ha revisado su seguridad.
-
-**Licencia:** todos los derechos reservados. Isora no es de código abierto. Puedes leer el código aquí y usar los programas publicados, sin cambios, para ti y sin fines comerciales. Para copiar, cambiar, compartir o reutilizar cualquier parte hace falta permiso escrito del dueño: [LICENSE](LICENSE).
-
-## 日本語
-
-Blood と Rust で書かれた、Windows 11 向けの軽量ブラウザです。**[動画を見る](docs/isora-ja.mp4)**(36 秒、音声あり) 動画のウィンドウは以前のバージョンの外観です。現在の外観は写真をご覧ください。
-
-- **2 つのエンジン。** シンプルなページは Isora 独自のエンジンで表示し、YouTube を含むその他のページは Windows 付属の WebView2(Chromium)で表示します。サイトごとに切り替えられます。
-- **シンプルなページでは省メモリ。** 動画内の Wikipedia の記事は、全プロセス合計で約 43 MB です。
-- **基本機能。** タブ、ブックマーク、履歴、ダウンロード、シークレット ウィンドウ、Chrome と Edge のストアの拡張機能、ページ内検索、印刷、パスワードの保存。Edge、Chrome、Brave、Vivaldi、Opera、Chromium からはブックマーク、履歴、ダウンロード、拡張機能を、Firefox からはブックマークと履歴を、その他のブラウザからはファイルでブックマークをインポートできます。
-- **3 つの言語。** 日本語、英語、スペイン語。最初は Windows の言語で起動します。
-
-同じ PC で同じ YouTube 動画を再生したときの使用メモリは、Isora が約 112 MB、Edge が約 535 MB でした(再生 1~3 分の中央値)。動画を開いた直後はどちらも多くなります。1 台の PC、1 本の動画での結果であり、環境によって異なります。
-
-**インストール:** **Releases** から `.zip` をダウンロードして展開し、`ISORA.exe` を開いてください。`ISORA.celda.exe` は同じフォルダに置いたままにしてください。署名がないため、初回に Windows の警告が出ることがあります。
-
-**Android:** Android 9 以降向けの初期テスト版があります(**Releases** の `.apk`)。実機ではまだ試していないため、動作しない可能性があります。ストア外のアプリのため、インストール時に許可が必要です。作り方は [BUILD.md](BUILD.md#android) にあります。
-
-**未対応:** 既定のブラウザへの設定、自動更新、アカウントによる同期。第三者によるセキュリティ検証は受けていません。
-
-**ライセンス:** 無断転載・改変・再配布を禁じます(All rights reserved)。Isora はオープンソースではありません。ここでコードを読むことと、公開されたプログラムを変更せずに個人的・非商用で使うことのみ許可します。それ以外の利用には、権利者の書面による許可が必要です。詳細は [LICENSE](LICENSE)(英語)をご覧ください。
